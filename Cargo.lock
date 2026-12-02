@@ -6207,9 +6207,9 @@ dependencies = [
 
 [[package]]
 name = "openmediatransport"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6030b32068e113b04cc5d326972f06fddf45350cfd8b5a37809a162901b0bb4a"
+checksum = "3f1db0dafb7c8a0db2f66b34e326e13900261f82276927bbaa9046d7c0726e85"
 dependencies = [
  "bytes",
  "if-addrs",
@@ -9971,9 +9971,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vmx"
-version = "0.2.3"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2105df79924ea6b15e5195ebded79941b40dfc961be419a74d1541f711c8d1c7"
+checksum = "8f3ea33ebabd12d739ba48526a3e7c4ac11dd40553e955550080ab152842ed1e"
 dependencies = [
  "bytemuck",
  "pollster 0.4.0",
