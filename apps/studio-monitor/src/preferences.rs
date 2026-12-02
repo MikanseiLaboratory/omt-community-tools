@@ -157,7 +157,7 @@ pub fn show(
     } = prefs;
     let mut action = None;
 
-    let modal = egui::Modal::new(egui::Id::new("prefs-modal"))
+    let modal = egui::Modal::new(egui::Id::unique("prefs-modal"))
         .backdrop_color(Color32::from_black_alpha(0x80))
         .frame(
             egui::Frame::NONE
@@ -801,7 +801,7 @@ fn buffer_frames_field(
     ui.horizontal(|ui| {
         let resp = ui.add(
             egui::TextEdit::singleline(edit)
-                .id(egui::Id::new("buf-video-frames"))
+                .id(egui::Id::unique("buf-video-frames"))
                 .desired_width(120.0)
                 .hint_text("frames"),
         );
@@ -838,7 +838,7 @@ fn buffer_ms_field(
     ui.horizontal(|ui| {
         let resp = ui.add(
             egui::TextEdit::singleline(edit)
-                .id(egui::Id::new("buf-audio-ms"))
+                .id(egui::Id::unique("buf-audio-ms"))
                 .desired_width(120.0)
                 .hint_text("ms"),
         );
