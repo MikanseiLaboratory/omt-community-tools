@@ -25,7 +25,7 @@ impl MonitorApp {
                 self.preview_w = full.width();
                 self.preview_h = full.height();
 
-                let resp = ui.interact(full, ui.id().with("fs-root"), Sense::click());
+                let resp = ui.interact(full, ui.scope_id().with("fs-root"), Sense::click());
                 if resp.clicked() || resp.secondary_clicked() {
                     self.exit_fullscreen(ctx);
                 }
@@ -145,7 +145,11 @@ impl MonitorApp {
         self.preview_w = content.width();
         self.preview_h = content.height();
 
-        let resp = ui.interact(content, ui.id().with("preview"), Sense::click_and_drag());
+        let resp = ui.interact(
+            content,
+            ui.scope_id().with("preview"),
+            Sense::click_and_drag(),
+        );
         if resp.double_clicked() {
             self.enter_fullscreen(ui.ctx());
         }
@@ -645,7 +649,7 @@ fn fit_stats_w(width: f32, top_w: f32, sidebar_w: f32, gap: f32) -> f32 {
 }
 
 fn interact_h_split(ui: &Ui, id: &'static str, hit: Rect) -> (f32, bool) {
-    let resp = ui.interact(hit, ui.id().with(id), Sense::drag());
+    let resp = ui.interact(hit, ui.scope_id().with(id), Sense::drag());
     if resp.hovered() || resp.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
     }
@@ -660,7 +664,7 @@ fn interact_h_split(ui: &Ui, id: &'static str, hit: Rect) -> (f32, bool) {
 }
 
 fn interact_v_split(ui: &Ui, id: &'static str, hit: Rect) -> (f32, bool) {
-    let resp = ui.interact(hit, ui.id().with(id), Sense::drag());
+    let resp = ui.interact(hit, ui.scope_id().with(id), Sense::drag());
     if resp.hovered() || resp.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
     }
