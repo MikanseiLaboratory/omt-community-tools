@@ -312,7 +312,7 @@ pub(crate) fn draw_viewport(ui: &mut Ui, class: ViewportClass, shared: &Mutex<Ou
         let title = t(snapshot.language, "monitor.output_window_title");
         let mut open = true;
         egui::Window::new(title)
-            .id(egui::Id::new("omt-output-embedded"))
+            .id(egui::Id::unique("omt-output-embedded"))
             .open(&mut open)
             .collapsible(false)
             .default_size(Vec2::new(1280.0, 720.0))

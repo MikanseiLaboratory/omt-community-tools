@@ -438,9 +438,9 @@ impl MonitorApp {
             self.clear_native_video();
             let image =
                 color_image_from_pixels(&frame.pixels, frame.width, frame.height, frame.rgba);
-            let size = image.size;
+            let size = image.resolution();
             match &mut self.texture {
-                Some(tex) if tex.size() == size => {
+                Some(tex) if tex.resolution() == size => {
                     tex.set(image, TextureOptions::LINEAR);
                 }
                 _ => {
