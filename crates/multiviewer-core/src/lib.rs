@@ -1,86 +1,106 @@
 //! Split-tree layout operations, geometry and undo history.
+//!
+//! Every pane is a fixed 16:9 tile. The split position of a node is therefore
+//! not stored: it follows from the shape of its two subtrees, so adding or
+//! removing a tile always keeps every tile at 16:9.
 
 use emath::{Pos2, Rect, Vec2};
 use suite_core::{MultiviewerAxis, MultiviewerFit, MultiviewerLayout, MultiviewerPane};
 
-/// Minimum pane extent in points while dragging a divider.
-///
-/// Small enough that an 8×8 grid still fits at the minimum window size.
-pub const MIN_PANE_EXTENT: f32 = 48.0;
-/// Hit width of a divider in points.
-pub const HANDLE_HIT: f32 = 9.0;
-
-/// Which child of a split a path step enters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Branch {
-    /// Left or top child.
-    First,
-    /// Right or bottom child.
-    Second,
-}
+/// Width / height of every pane. Tiles are fixed at 16:9.
+pub const TILE_ASPECT: f32 = 16.0 / 9.0;
 
 /// A pane positioned on the current canvas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneGeometry {
     /// Pane identifier.
     pub id: u64,
-    /// Pixel rectangle on the canvas.
+    /// Pixel rectangle on the canvas. Always has [`TILE_ASPECT`].
     pub rect: Rect,
 }
 
-/// A draggable divider between the two children of a split node.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SplitHandle {
-    /// Path from the root to the split node.
-    pub path: Vec<Branch>,
-    /// Split direction.
-    pub axis: MultiviewerAxis,
-    /// Rectangle occupied by the split node.
-    pub node_rect: Rect,
-    /// Current ratio of the first child.
-    pub ratio: f32,
-    /// Interactive hit rectangle around the divider.
-    pub hit_rect: Rect,
+/// Aspect ratio (width / height) of a layout subtree when every pane is a
+/// 16:9 tile.
+///
+/// A leaf is exactly 16:9. Side-by-side children share the same height, so
+/// their aspects add. Stacked children share the same width, so the reciprocal
+/// aspects add.
+pub fn node_aspect(node: &MultiviewerLayout) -> f32 {
+    match node {
+        MultiviewerLayout::Pane { .. } => TILE_ASPECT,
+        MultiviewerLayout::Split {
+            axis,
+            first,
+            second,
+        } => {
+            let a = node_aspect(first);
+            let b = node_aspect(second);
+            match axis {
+                MultiviewerAxis::Columns => a + b,
+                MultiviewerAxis::Rows => 1.0 / (1.0 / a + 1.0 / b),
+            }
+        }
+    }
 }
 
-/// Collect pane rectangles and divider handles for a canvas.
-pub fn geometry(root: &MultiviewerLayout, canvas: Rect) -> (Vec<PaneGeometry>, Vec<SplitHandle>) {
+/// Fraction of a split's extent given to its first child so both children keep
+/// 16:9 tiles.
+pub fn split_ratio(
+    axis: MultiviewerAxis,
+    first: &MultiviewerLayout,
+    second: &MultiviewerLayout,
+) -> f32 {
+    let a = node_aspect(first);
+    let b = node_aspect(second);
+    match axis {
+        MultiviewerAxis::Columns => a / (a + b),
+        MultiviewerAxis::Rows => b / (a + b),
+    }
+}
+
+/// Fit a rectangle with the given aspect ratio inside `canvas`, centered.
+pub fn fit_aspect(canvas: Rect, aspect: f32) -> Rect {
+    if !aspect.is_finite() || aspect <= 0.0 || canvas.width() <= 0.0 || canvas.height() <= 0.0 {
+        return canvas;
+    }
+    let canvas_aspect = canvas.width() / canvas.height();
+    let size = if canvas_aspect > aspect {
+        Vec2::new(canvas.height() * aspect, canvas.height())
+    } else {
+        Vec2::new(canvas.width(), canvas.width() / aspect)
+    };
+    Rect::from_center_size(canvas.center(), size)
+}
+
+/// Rectangle of the whole mosaic inside `canvas`. The mosaic keeps the aspect
+/// implied by its tiles and is centered; unused canvas stays empty.
+pub fn mosaic_rect(root: &MultiviewerLayout, canvas: Rect) -> Rect {
+    fit_aspect(canvas, node_aspect(root))
+}
+
+/// Collect pane rectangles for a canvas. Tiles are always 16:9 and the whole
+/// mosaic is fitted inside `canvas`.
+pub fn geometry(root: &MultiviewerLayout, canvas: Rect) -> Vec<PaneGeometry> {
     let mut panes = Vec::new();
-    let mut handles = Vec::new();
-    collect(root, canvas, &mut Vec::new(), &mut panes, &mut handles);
-    (panes, handles)
+    collect(root, mosaic_rect(root, canvas), &mut panes);
+    panes
 }
 
-fn collect(
-    node: &MultiviewerLayout,
-    rect: Rect,
-    path: &mut Vec<Branch>,
-    panes: &mut Vec<PaneGeometry>,
-    handles: &mut Vec<SplitHandle>,
-) {
+fn collect(node: &MultiviewerLayout, rect: Rect, panes: &mut Vec<PaneGeometry>) {
     match node {
         MultiviewerLayout::Pane { id, .. } => panes.push(PaneGeometry { id: *id, rect }),
         MultiviewerLayout::Split {
             axis,
-            ratio,
             first,
             second,
         } => {
-            let ratio = if ratio.is_finite() {
-                ratio.clamp(0.01, 0.99)
-            } else {
-                0.5
-            };
-            let (first_rect, second_rect, hit_rect) = match axis {
+            let ratio = split_ratio(*axis, first, second);
+            let (first_rect, second_rect) = match axis {
                 MultiviewerAxis::Columns => {
                     let x = rect.left() + rect.width() * ratio;
                     (
                         Rect::from_min_max(rect.min, Pos2::new(x, rect.bottom())),
                         Rect::from_min_max(Pos2::new(x, rect.top()), rect.max),
-                        Rect::from_min_max(
-                            Pos2::new(x - HANDLE_HIT / 2.0, rect.top()),
-                            Pos2::new(x + HANDLE_HIT / 2.0, rect.bottom()),
-                        ),
                     )
                 }
                 MultiviewerAxis::Rows => {
@@ -88,26 +108,11 @@ fn collect(
                     (
                         Rect::from_min_max(rect.min, Pos2::new(rect.right(), y)),
                         Rect::from_min_max(Pos2::new(rect.left(), y), rect.max),
-                        Rect::from_min_max(
-                            Pos2::new(rect.left(), y - HANDLE_HIT / 2.0),
-                            Pos2::new(rect.right(), y + HANDLE_HIT / 2.0),
-                        ),
                     )
                 }
             };
-            handles.push(SplitHandle {
-                path: path.clone(),
-                axis: *axis,
-                node_rect: rect,
-                ratio,
-                hit_rect,
-            });
-            path.push(Branch::First);
-            collect(first, first_rect, path, panes, handles);
-            path.pop();
-            path.push(Branch::Second);
-            collect(second, second_rect, path, panes, handles);
-            path.pop();
+            collect(first, first_rect, panes);
+            collect(second, second_rect, panes);
         }
     }
 }
@@ -229,7 +234,6 @@ fn split_pane_inner(
             };
             *root = MultiviewerLayout::Split {
                 axis,
-                ratio: 0.5,
                 first: Box::new(old),
                 second: Box::new(MultiviewerLayout::Pane {
                     id: new_id,
@@ -254,7 +258,6 @@ pub fn remove_pane(root: &MultiviewerLayout, target: u64) -> Option<MultiviewerL
         MultiviewerLayout::Pane { id, .. } => (*id != target).then(|| root.clone()),
         MultiviewerLayout::Split {
             axis,
-            ratio,
             first,
             second,
         } => {
@@ -263,7 +266,6 @@ pub fn remove_pane(root: &MultiviewerLayout, target: u64) -> Option<MultiviewerL
             match (first, second) {
                 (Some(first), Some(second)) => Some(MultiviewerLayout::Split {
                     axis: *axis,
-                    ratio: *ratio,
                     first: Box::new(first),
                     second: Box::new(second),
                 }),
@@ -300,108 +302,11 @@ pub fn swap_panes(root: &mut MultiviewerLayout, a: u64, b: u64) -> bool {
     ok_a && ok_b
 }
 
-/// Set the ratio at a split path.
-pub fn set_ratio(root: &mut MultiviewerLayout, path: &[Branch], value: f32) -> bool {
-    if !value.is_finite() {
-        return false;
-    }
-    let value = value.clamp(0.01, 0.99);
-    let mut node = root;
-    for branch in path {
-        let MultiviewerLayout::Split { first, second, .. } = node else {
-            return false;
-        };
-        node = match branch {
-            Branch::First => first,
-            Branch::Second => second,
-        };
-    }
-    if let MultiviewerLayout::Split { ratio, .. } = node {
-        *ratio = value;
-        return true;
-    }
-    false
-}
-
-/// Clamp a proposed ratio so both subtrees keep at least `min_extent` points
-/// along the split axis.
-pub fn ratio_bounds(
-    root: &MultiviewerLayout,
-    path: &[Branch],
-    extent: f32,
-    min_extent: f32,
-) -> Option<(f32, f32)> {
-    let node = node_at(root, path)?;
-    let MultiviewerLayout::Split {
-        axis,
-        first,
-        second,
-        ..
-    } = node
-    else {
-        return None;
-    };
-    if !extent.is_finite() || extent <= 0.0 || !min_extent.is_finite() || min_extent < 0.0 {
-        return None;
-    }
-    let min_first = min_extent_along(first, *axis, min_extent);
-    let min_second = min_extent_along(second, *axis, min_extent);
-    let lo = (min_first / extent).clamp(0.0, 1.0);
-    let hi = (1.0 - min_second / extent).clamp(0.0, 1.0);
-    // The canvas may be too small for every pane to keep `min_extent`; the
-    // caller falls back to the generic 0.01..=0.99 bounds in that case.
-    (lo <= hi).then_some((lo, hi))
-}
-
-/// Minimum extent a subtree needs along an axis so every descendant pane can
-/// keep at least `min_pane` points at the subtree's current split ratios.
-///
-/// A nested split on the same axis amplifies the requirement: if a child has
-/// only `ratio` of its parent's extent, the parent needs `child / ratio` to
-/// leave that child with its own minimum. Simply adding the children's minima
-/// underestimates the space when the parent ratio is not 0.5.
-pub fn min_extent_along(node: &MultiviewerLayout, axis: MultiviewerAxis, min_pane: f32) -> f32 {
-    match node {
-        MultiviewerLayout::Pane { .. } => min_pane,
-        MultiviewerLayout::Split {
-            axis: split_axis,
-            ratio,
-            first,
-            second,
-        } => {
-            let a = min_extent_along(first, axis, min_pane);
-            let b = min_extent_along(second, axis, min_pane);
-            if *split_axis == axis {
-                let ratio = if ratio.is_finite() {
-                    ratio.clamp(0.01, 0.99)
-                } else {
-                    0.5
-                };
-                (a / ratio).max(b / (1.0 - ratio))
-            } else {
-                a.max(b)
-            }
-        }
-    }
-}
-
-fn node_at<'a>(root: &'a MultiviewerLayout, path: &[Branch]) -> Option<&'a MultiviewerLayout> {
-    let mut node = root;
-    for branch in path {
-        let MultiviewerLayout::Split { first, second, .. } = node else {
-            return None;
-        };
-        node = match branch {
-            Branch::First => first,
-            Branch::Second => second,
-        };
-    }
-    Some(node)
-}
-
 /// Named starting points. The resulting trees are ordinary editable layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Template {
+    /// 1×1 grid (a single tile).
+    Single,
     /// 2×2 grid.
     Grid2,
     /// 3×3 grid.
@@ -422,7 +327,8 @@ pub enum Template {
 
 impl Template {
     /// All templates in toolbar order.
-    pub const ALL: [Template; 8] = [
+    pub const ALL: [Template; 9] = [
+        Template::Single,
         Template::Grid2,
         Template::Grid3,
         Template::Grid4,
@@ -436,6 +342,8 @@ impl Template {
     /// Short English/Japanese label.
     pub fn label(self, japanese: bool) -> &'static str {
         match (self, japanese) {
+            (Template::Single, false) => "1×1",
+            (Template::Single, true) => "1×1",
             (Template::Grid2, false) => "2×2",
             (Template::Grid2, true) => "2×2",
             (Template::Grid3, false) => "3×3",
@@ -458,6 +366,7 @@ impl Template {
     /// Build the template with fresh ids starting at 1.
     pub fn build(self) -> MultiviewerLayout {
         match self {
+            Template::Single => pane(1),
             Template::Grid2 => grid(2, 2),
             Template::Grid3 => grid(3, 3),
             Template::Grid4 => grid(4, 4),
@@ -467,11 +376,9 @@ impl Template {
             Template::Grid8 => grid(8, 8),
             Template::MainSide => MultiviewerLayout::Split {
                 axis: MultiviewerAxis::Columns,
-                ratio: 0.72,
                 first: Box::new(pane(1)),
                 second: Box::new(MultiviewerLayout::Split {
                     axis: MultiviewerAxis::Rows,
-                    ratio: 0.5,
                     first: Box::new(pane(2)),
                     second: Box::new(pane(3)),
                 }),
@@ -507,9 +414,8 @@ fn row(columns: usize, next: &mut u64) -> MultiviewerLayout {
 }
 
 fn stack(axis: MultiviewerAxis, mut nodes: Vec<MultiviewerLayout>) -> MultiviewerLayout {
-    // Split at the midpoint and give the first subtree the fraction of panes
-    // it contains. Folding `ratio: 0.5` instead would produce 1/2, 1/4, 1/8
-    // columns (a 3×3 template became 50%/25%/25%) instead of equal tiles.
+    // Balance the tree so the derived split ratios stay near 0.5. The exact
+    // ratios are computed from the subtree aspects at render time.
     let right_len = nodes.len() / 2;
     let left_len = nodes.len() - right_len;
     if right_len == 0 {
@@ -520,7 +426,6 @@ fn stack(axis: MultiviewerAxis, mut nodes: Vec<MultiviewerLayout>) -> Multiviewe
     let second = stack(axis, right);
     MultiviewerLayout::Split {
         axis,
-        ratio: left_len as f32 / (left_len + right_len) as f32,
         first: Box::new(first),
         second: Box::new(second),
     }
@@ -705,12 +610,6 @@ pub fn picture_rect(pane: Rect, source: Vec2, fit: MultiviewerFit) -> (Rect, Rec
     }
 }
 
-/// Rectangular union used only in tests to prove tiling invariants.
-#[cfg(test)]
-fn approximate_area(rects: &[Rect]) -> f32 {
-    rects.iter().map(|rect| rect.width() * rect.height()).sum()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -720,34 +619,50 @@ mod tests {
     }
 
     #[test]
-    fn default_grid_has_four_panes_and_tiles_canvas() {
+    fn default_grid_has_four_panes_and_every_tile_is_16_9() {
         let root = MultiviewerLayout::default_grid();
-        let (panes, _) = geometry(&root, canvas());
+        let panes = geometry(&root, canvas());
         assert_eq!(panes.len(), 4);
-        assert!(
-            (approximate_area(&panes.iter().map(|p| p.rect).collect::<Vec<_>>())
-                - canvas().width() * canvas().height())
-            .abs()
-                < 0.1
-        );
+        for pane in &panes {
+            let aspect = pane.rect.width() / pane.rect.height();
+            assert!(
+                (aspect - TILE_ASPECT).abs() < 0.001,
+                "pane {} aspect {aspect}",
+                pane.id
+            );
+        }
     }
 
     #[test]
-    fn split_and_remove_keep_partition() {
+    fn mosaic_is_fitted_and_centered() {
+        let root = MultiviewerLayout::default_grid();
+        let panes = geometry(&root, canvas());
+        let mosaic = mosaic_rect(&root, canvas());
+        assert!((mosaic.width() / mosaic.height() - TILE_ASPECT).abs() < 0.001);
+        assert!((mosaic.center() - canvas().center()).length() < 0.01);
+        assert!(canvas().contains_rect(mosaic));
+        for pane in &panes {
+            assert!(mosaic.expand(0.01).contains_rect(pane.rect));
+        }
+    }
+
+    #[test]
+    fn split_and_remove_keep_tiles_16_9() {
         let mut root = MultiviewerLayout::default_grid();
         assert!(split_pane(&mut root, 2, MultiviewerAxis::Rows, 9));
-        let (geometries, _) = geometry(&root, canvas());
+        let geometries = geometry(&root, canvas());
         assert_eq!(geometries.len(), 5);
         assert!(geometries.iter().any(|pane| pane.id == 9));
+        for pane in &geometries {
+            let aspect = pane.rect.width() / pane.rect.height();
+            assert!((aspect - TILE_ASPECT).abs() < 0.001);
+        }
         root = remove_pane(&root, 9).expect("sibling remains");
         assert_eq!(panes(&root).len(), 4);
-        let (geometries, _) = geometry(&root, canvas());
-        assert!(
-            (approximate_area(&geometries.iter().map(|p| p.rect).collect::<Vec<_>>())
-                - canvas().width() * canvas().height())
-            .abs()
-                < 0.1
-        );
+        for pane in geometry(&root, canvas()) {
+            let aspect = pane.rect.width() / pane.rect.height();
+            assert!((aspect - TILE_ASPECT).abs() < 0.001);
+        }
     }
 
     #[test]
@@ -776,24 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn ratio_bounds_respect_minimum_panes() {
-        let root = MultiviewerLayout::default_grid();
-        let (_, handles) = geometry(&root, canvas());
-        let handle = &handles[0];
-        let (lo, hi) = ratio_bounds(&root, &handle.path, 1600.0, MIN_PANE_EXTENT).unwrap();
-        assert!(lo > 0.0 && hi < 1.0 && lo < hi);
-        let mut copy = root.clone();
-        assert!(set_ratio(&mut copy, &handle.path, lo));
-        let (panes, _) = geometry(&copy, canvas());
-        assert!(
-            panes
-                .iter()
-                .all(|pane| pane.rect.width() >= MIN_PANE_EXTENT - 0.01)
-        );
-    }
-
-    #[test]
-    fn grid_templates_divide_evenly() {
+    fn grid_templates_divide_evenly_and_keep_16_9() {
         for template in [
             Template::Grid2,
             Template::Grid3,
@@ -804,7 +702,7 @@ mod tests {
             Template::Grid8,
         ] {
             let root = template.build();
-            let (geometries, _) = geometry(&root, canvas());
+            let geometries = geometry(&root, canvas());
             let first = geometries[0].rect;
             for pane in &geometries {
                 assert!(
@@ -819,7 +717,20 @@ mod tests {
                     pane.rect.height(),
                     first.height()
                 );
+                let aspect = pane.rect.width() / pane.rect.height();
+                assert!((aspect - TILE_ASPECT).abs() < 0.001);
             }
+        }
+    }
+
+    #[test]
+    fn main_side_tiles_are_16_9() {
+        let root = Template::MainSide.build();
+        let panes = geometry(&root, canvas());
+        assert_eq!(panes.len(), 3);
+        for pane in &panes {
+            let aspect = pane.rect.width() / pane.rect.height();
+            assert!((aspect - TILE_ASPECT).abs() < 0.001);
         }
     }
 
@@ -828,14 +739,8 @@ mod tests {
         let root = Template::Grid8.build();
         assert_eq!(panes(&root).len(), 64);
         root.validate().unwrap();
-        let (geometries, _) = geometry(&root, canvas());
+        let geometries = geometry(&root, canvas());
         assert_eq!(geometries.len(), 64);
-        assert!(
-            (approximate_area(&geometries.iter().map(|p| p.rect).collect::<Vec<_>>())
-                - canvas().width() * canvas().height())
-            .abs()
-                < 0.1
-        );
     }
 
     #[test]
@@ -856,7 +761,7 @@ mod tests {
     #[test]
     fn every_pane_is_inside_canvas_and_disjoint() {
         let root = Template::MainSide.build();
-        let (panes, _) = geometry(&root, canvas());
+        let panes = geometry(&root, canvas());
         for (i, a) in panes.iter().enumerate() {
             assert!(canvas().contains_rect(a.rect));
             for b in &panes[i + 1..] {
@@ -864,51 +769,6 @@ mod tests {
                 assert!(intersection.width() <= 0.01 || intersection.height() <= 0.01);
             }
         }
-    }
-
-    #[test]
-    fn nested_divider_edit_changes_the_nested_node_only() {
-        let mut root = MultiviewerLayout::default_grid();
-        assert!(set_ratio(&mut root, &[Branch::First], 0.25));
-        let (_, handles) = geometry(&root, canvas());
-        let root_handle = handles
-            .iter()
-            .find(|handle| handle.path.is_empty())
-            .unwrap();
-        let nested = handles
-            .iter()
-            .find(|handle| handle.path == [Branch::First])
-            .unwrap();
-        assert!((root_handle.ratio - 0.5).abs() < 0.001);
-        assert!((nested.ratio - 0.25).abs() < 0.001);
-    }
-
-    #[test]
-    fn nested_ratio_minimum_is_larger_than_the_sum_of_leaf_minima() {
-        let mut root = Template::Grid4.build();
-        let new_id = next_pane_id(&root).unwrap();
-        assert!(split_pane(&mut root, 1, MultiviewerAxis::Rows, new_id));
-        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0));
-        let (_, handles) = geometry(&root, canvas);
-        let root_handle = handles
-            .iter()
-            .find(|handle| handle.path.is_empty())
-            .unwrap();
-        let (lo, _) = ratio_bounds(
-            &root,
-            &root_handle.path,
-            root_handle.node_rect.height(),
-            MIN_PANE_EXTENT,
-        )
-        .unwrap();
-        let mut at_minimum = root.clone();
-        assert!(set_ratio(&mut at_minimum, &root_handle.path, lo));
-        let (panes, _) = geometry(&at_minimum, canvas);
-        assert!(
-            panes
-                .iter()
-                .all(|pane| pane.rect.height() >= MIN_PANE_EXTENT - 0.05)
-        );
     }
 
     #[test]

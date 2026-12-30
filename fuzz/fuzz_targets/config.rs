@@ -24,14 +24,19 @@ fn exercise(config: MultiviewerConfig) {
         (900.0, 1600.0),
     ] {
         let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
-        let (panes, handles) = layout::geometry(&config.layout, canvas);
+        let panes = layout::geometry(&config.layout, canvas);
         let expected = layout::panes(&config.layout).len();
         assert_eq!(panes.len(), expected);
-        assert_eq!(handles.len(), expected.saturating_sub(1));
+        let mosaic = layout::mosaic_rect(&config.layout, canvas);
         let mut area = 0.0_f32;
         for pane in &panes {
             assert!(pane.rect.width().is_finite() && pane.rect.height().is_finite());
             assert!(pane.rect.width() >= 0.0 && pane.rect.height() >= 0.0);
+            if pane.rect.height() > 0.0 {
+                assert!(
+                    (pane.rect.width() / pane.rect.height() - layout::TILE_ASPECT).abs() < 0.01
+                );
+            }
             area += pane.rect.width() * pane.rect.height();
             for fit in [
                 suite_core::MultiviewerFit::Fit,
@@ -42,12 +47,8 @@ fn exercise(config: MultiviewerConfig) {
                 assert!(uv.width().is_finite() && uv.height().is_finite());
             }
         }
-        let expected_area = width * height;
+        let expected_area = mosaic.width() * mosaic.height();
         assert!((area - expected_area).abs() <= expected_area.max(1.0) * 0.005 + 0.1);
-        for handle in &handles {
-            assert!(handle.ratio.is_finite());
-            assert!((0.01..=0.99).contains(&handle.ratio));
-        }
     }
 }
 

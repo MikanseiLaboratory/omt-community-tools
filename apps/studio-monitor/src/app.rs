@@ -21,11 +21,11 @@ use suite_core::{
     save_studio_monitor_config, t,
 };
 
-use crate::chrome::UiChrome;
 use crate::frame_prep::{FramePrep, PrepControl};
 use crate::output::{self, DisplayInfo, OutputError, OutputSnapshot, OutputStatus, OutputVideo};
 use crate::preferences::{self, BufferEditState, PrefsAction};
 use crate::settings::{self, MonitorSettings};
+use suite_core::UiChrome;
 
 type DiscoveryResult = Result<Vec<DiscoveredSource>, String>;
 

@@ -32,7 +32,7 @@ Windows `.msi` / `-setup.exe` · macOS `.dmg` · Linux `.deb` / `.AppImage`
 
 1. Install and open **OMT Tools**.
 2. **Studio Monitor** — pick a source from the list. `F9` opens a clean feed (video only) on another display; configure the display, cursor, and overlays in **Preferences → Clean feed output**.
-3. **Multiviewer** — add discovered sources or an `omt://` URL, then drag sources onto panes or use **Assign**. Drag dividers to resize, use **Split ↔ / ↕** and **Remove pane** to edit the mosaic, and drop a source near a pane edge to split there. `F11` toggles fullscreen and `Esc` leaves fullscreen or a focused pane.
+3. **Multiviewer** — add discovered sources or an `omt://` URL, then drag sources onto tiles or use **Assign**. Every tile is fixed at 16:9 and the mosaic is centered in the canvas. Pick a preset from **Layout**, select a tile and use **Split left/right**, **Split top/bottom**, or **Remove** on the tile (you can also right-click a tile). Drop a source near a tile edge to split there. `F11` toggles fullscreen and `Esc` leaves fullscreen or a focused tile.
 4. **Test Patterns** — choose a pattern and press **Start** to publish a test source.
 5. **Config Manager / Discovery Server** — open them from the launcher.
 

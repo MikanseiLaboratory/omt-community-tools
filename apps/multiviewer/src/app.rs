@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Pos2, Rect, RichText, Sense,
-    Stroke, StrokeKind, TextureId, Vec2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect,
+    RichText, Sense, Stroke, StrokeKind, TextureId, UiBuilder, Vec2,
 };
 use eframe::egui_wgpu::{RenderState, wgpu};
 use omt_media::{
@@ -17,12 +17,10 @@ use omt_media::{
 };
 use suite_core::{
     Language, MultiviewerAxis, MultiviewerConfig, MultiviewerFit, MultiviewerPane, ThemePreference,
-    install_egui_cjk_fonts, load_multiviewer_config, save_multiviewer_config,
+    UiChrome, install_egui_cjk_fonts, load_multiviewer_config, save_multiviewer_config,
 };
 
-use omt_multiviewer::layout::{
-    self, Branch, LayoutHistory, MIN_PANE_EXTENT, PaneGeometry, Template,
-};
+use omt_multiviewer::layout::{self, LayoutHistory, PaneGeometry, Template};
 
 type DiscoveryResult = Result<Vec<DiscoveredSource>, String>;
 
@@ -104,14 +102,6 @@ impl SourceEntry {
     }
 }
 
-struct HandleDrag {
-    path: Vec<Branch>,
-    node_rect: Rect,
-    axis: MultiviewerAxis,
-    start_ratio: f32,
-    moved: bool,
-}
-
 #[derive(Debug, Clone)]
 enum Action {
     Template(Template),
@@ -133,6 +123,9 @@ enum Action {
 /// Main application state.
 pub struct MultiviewerApp {
     language: Language,
+    theme: ThemePreference,
+    last_theme_dark: Option<bool>,
+    chrome: UiChrome,
     history: LayoutHistory,
     show_meters: bool,
     selected: Option<u64>,
@@ -150,22 +143,12 @@ pub struct MultiviewerApp {
     last_discovery: Instant,
     drag_source: Option<String>,
     drag_pane: Option<u64>,
-    drag_handle: Option<HandleDrag>,
 }
 
 impl MultiviewerApp {
     fn new(cc: &eframe::CreationContext<'_>, language: Language, theme: ThemePreference) -> Self {
         let system_dark = matches!(cc.egui_ctx.system_theme(), Some(egui::Theme::Dark));
-        let dark = match theme {
-            ThemePreference::Dark => true,
-            ThemePreference::Light => false,
-            ThemePreference::System => system_dark,
-        };
-        cc.egui_ctx.set_visuals(if dark {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        });
+        let chrome = UiChrome::resolve(theme, system_dark);
 
         let (history, show_meters, notice, persist) = match load_multiviewer_config() {
             Ok(config) => (
@@ -187,6 +170,9 @@ impl MultiviewerApp {
         let (tx, rx) = channel();
         Self {
             language,
+            theme,
+            last_theme_dark: None,
+            chrome,
             history,
             show_meters,
             selected,
@@ -204,7 +190,6 @@ impl MultiviewerApp {
             last_discovery: Instant::now() - DISCOVERY_INTERVAL,
             drag_source: None,
             drag_pane: None,
-            drag_handle: None,
         }
     }
 
@@ -461,6 +446,7 @@ impl MultiviewerApp {
                     self.history.checkpoint();
                     if layout::split_pane(&mut self.history.current, selected, axis, new_id) {
                         self.selected = Some(new_id);
+                        self.focus = None;
                         self.changed();
                     } else {
                         self.history.discard_noop_checkpoint();
@@ -632,269 +618,333 @@ impl MultiviewerApp {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        egui::Panel::top("mv-top").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(self.text("Layout", "レイアウト")).strong());
-                for template in Template::ALL {
+        let chrome = self.chrome;
+        egui::Panel::top("mv-top")
+            .frame(
+                Frame::NONE
+                    .fill(chrome.panel)
+                    .inner_margin(Margin::symmetric(14, 8)),
+            )
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.menu_button(self.text("Layout", "レイアウト"), |ui| {
+                        ui.set_min_width(300.0);
+                        ui.label(
+                            RichText::new(
+                                self.text("All tiles are 16:9.", "すべてのタイルは 16:9 です。"),
+                            )
+                            .small()
+                            .color(chrome.text_muted),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for template in Template::ALL {
+                                if template_thumb(ui, template, self.japanese(), chrome) {
+                                    actions.push(Action::Template(template));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                    ui.separator();
+                    let can_undo = self.history.can_undo();
+                    let can_redo = self.history.can_redo();
                     if ui
-                        .button(template.label(self.japanese()))
-                        .on_hover_text(self.text(
-                            "Start from this template. Every divider stays editable.",
-                            "この形から開始します。適用後もすべての境界を編集できます。",
+                        .add_enabled(
+                            can_undo,
+                            egui::Button::new(self.text("Undo", "元に戻す"))
+                                .frame_when_inactive(false),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::Undo);
+                    }
+                    if ui
+                        .add_enabled(
+                            can_redo,
+                            egui::Button::new(self.text("Redo", "やり直す"))
+                                .frame_when_inactive(false),
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::Redo);
+                    }
+                    ui.separator();
+                    if ui
+                        .add(egui::Button::selectable(
+                            self.show_meters,
+                            self.text("Meters", "メーター"),
                         ))
                         .clicked()
                     {
-                        actions.push(Action::Template(template));
+                        actions.push(Action::ToggleMeters);
                     }
-                }
-                ui.separator();
-                let can_undo = self.history.can_undo();
-                let can_redo = self.history.can_redo();
-                if ui.add_enabled(can_undo, egui::Button::new("↶")).clicked() {
-                    actions.push(Action::Undo);
-                }
-                if ui.add_enabled(can_redo, egui::Button::new("↷")).clicked() {
-                    actions.push(Action::Redo);
-                }
-                ui.separator();
-                let has_pane = self.selected.is_some();
-                if ui
-                    .add_enabled(
-                        has_pane,
-                        egui::Button::new(self.text("Split ↔", "左右に分割")),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::Split(MultiviewerAxis::Columns));
-                }
-                if ui
-                    .add_enabled(
-                        has_pane,
-                        egui::Button::new(self.text("Split ↕", "上下に分割")),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::Split(MultiviewerAxis::Rows));
-                }
-                if ui
-                    .add_enabled(
-                        has_pane,
-                        egui::Button::new(self.text("Remove pane", "ペインを削除")),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::RemovePane);
-                }
-                if ui
-                    .add_enabled(
-                        has_pane,
-                        egui::Button::new(self.text("Clear source", "ソースを外す")),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::ClearPane);
-                }
-                ui.separator();
-                if ui
-                    .selectable_label(self.show_meters, self.text("Meters", "メーター"))
-                    .clicked()
-                {
-                    actions.push(Action::ToggleMeters);
-                }
-                if ui
-                    .selectable_label(self.fullscreen, self.text("Fullscreen", "全画面"))
-                    .on_hover_text("F11 / Esc")
-                    .clicked()
-                {
-                    actions.push(Action::ToggleFullscreen);
-                }
+                    if ui
+                        .add(egui::Button::selectable(
+                            self.fullscreen,
+                            self.text("Fullscreen", "全画面"),
+                        ))
+                        .on_hover_text("F11 / Esc")
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleFullscreen);
+                    }
+                    if self.focus.is_some() {
+                        ui.separator();
+                        if ui
+                            .add(egui::Button::selectable(
+                                true,
+                                self.text("Focus", "フォーカス"),
+                            ))
+                            .on_hover_text(self.text("Exit focus (Esc)", "フォーカスを解除 (Esc)"))
+                            .clicked()
+                        {
+                            self.focus = None;
+                        }
+                    }
+                });
             });
-            ui.add_space(4.0);
-        });
     }
 
     fn side_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let chrome = self.chrome;
         egui::Panel::left("mv-sources")
             .resizable(true)
             .default_size(300.0)
-            .min_size(230.0)
+            .min_size(240.0)
             .max_size(440.0)
+            .frame(
+                Frame::NONE
+                    .fill(chrome.panel)
+                    .inner_margin(Margin::symmetric(14, 12)),
+            )
+            .show_separator_line(true)
             .show(ui, |ui| {
-                ui.add_space(8.0);
-                ui.heading(self.text("Sources", "ソース"));
                 ui.label(
-                    RichText::new(self.text(
-                        "Click Assign, or drag a source onto a pane. Drop near an edge to split.",
-                        "「割当」を押すか、ソースをペインへドラッグします。端に落とすと分割します。",
-                    ))
-                    .small()
-                    .weak(),
+                    RichText::new(self.text("Sources", "ソース"))
+                        .size(16.0)
+                        .strong()
+                        .color(chrome.text),
                 );
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.url_input)
-                            .hint_text("omt://HOST/SOURCE")
-                            .desired_width(ui.available_width() - 68.0),
+                            .hint_text("omt://host/source")
+                            .desired_width((ui.available_width() - 88.0).max(80.0)),
                     );
-                    if ui.button(self.text("Assign", "割当")).clicked() {
+                    let assign = egui::Button::new(
+                        RichText::new(self.text("Assign", "割り当て")).color(Color32::WHITE),
+                    )
+                    .fill(chrome.accent);
+                    if ui.add(assign).clicked() {
                         actions.push(Action::AssignAuto(self.url_input.clone()));
                     }
                 });
+                ui.add_space(12.0);
+
+                section_title(ui, chrome, self.text("LAN sources", "LAN のソース"));
+                if self.discovered.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(12.0));
+                        ui.label(
+                            RichText::new(
+                                self.text("Looking for OMT sources…", "OMT ソースを検索中…"),
+                            )
+                            .small()
+                            .color(chrome.text_muted),
+                        );
+                    });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("mv-discovered")
+                        .max_height(220.0)
+                        .show(ui, |ui| {
+                            let discovered = self.discovered.clone();
+                            for source in &discovered {
+                                ui.horizontal(|ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    let response = ui
+                                        .add(
+                                            egui::Label::new(
+                                                RichText::new(&source.name)
+                                                    .color(chrome.text)
+                                                    .strong(),
+                                            )
+                                            .sense(Sense::drag()),
+                                        )
+                                        .on_hover_text(&source.url);
+                                    if response.drag_started() {
+                                        self.drag_source = Some(source.url.clone());
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(self.text("Assign", "割り当て"))
+                                                    .frame_when_inactive(false),
+                                            )
+                                            .clicked()
+                                        {
+                                            actions.push(Action::AssignAuto(source.url.clone()));
+                                        }
+                                    });
+                                });
+                                ui.label(
+                                    RichText::new(&source.host)
+                                        .size(11.0)
+                                        .color(chrome.text_muted),
+                                );
+                                ui.add_space(6.0);
+                            }
+                        });
+                }
+                ui.add_space(8.0);
+                ui.separator();
                 ui.add_space(8.0);
 
                 if let Some(selected) = self.selected
                     && let Some(pane) = layout::pane_snapshot(&self.history.current, selected)
                 {
-                    ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        section_title(ui, chrome, self.text("Selected tile", "選択中のタイル"));
                         ui.label(
-                            RichText::new(format!(
-                                "{} #{selected}",
-                                self.text("Selected pane", "選択中のペイン")
-                            ))
-                            .strong(),
+                            RichText::new(format!("#{selected}"))
+                                .small()
+                                .color(chrome.text_muted),
                         );
-                        ui.horizontal(|ui| {
-                            ui.label(self.text("Label", "ラベル"));
-                            let mut label = pane.label.clone();
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut label)
-                                        .desired_width(ui.available_width()),
-                                )
-                                .changed()
-                            {
-                                actions.push(Action::Label {
-                                    pane: selected,
-                                    label,
-                                });
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(self.text("Picture", "映像"));
-                            if ui
-                                .selectable_label(pane.fit == MultiviewerFit::Fit, "Fit")
-                                .on_hover_text(self.text(
-                                    "Show the whole picture; unused space is black.",
-                                    "全体を表示します。余白は黒になります。",
-                                ))
-                                .clicked()
-                            {
-                                actions.push(Action::Fit {
-                                    pane: selected,
-                                    fit: MultiviewerFit::Fit,
-                                });
-                            }
-                            if ui
-                                .selectable_label(pane.fit == MultiviewerFit::Fill, "Fill")
-                                .on_hover_text(self.text(
-                                    "Keep aspect ratio and crop overflowing edges.",
-                                    "縦横比を保ち、はみ出す端を切ります。",
-                                ))
-                                .clicked()
-                            {
-                                actions.push(Action::Fit {
-                                    pane: selected,
-                                    fit: MultiviewerFit::Fill,
-                                });
-                            }
-                        });
-                        if let Some(url) = pane.url.as_ref() {
-                            ui.label(RichText::new(url).small().monospace());
-                            if let Some(entry) = self.sources.get(url) {
-                                ui.label(self.status_text(entry));
-                                if entry.error.is_some()
-                                    && ui.button(self.text("Retry now", "今すぐ再試行")).clicked()
-                                {
-                                    actions.push(Action::Retry(url.clone()));
-                                }
-                            }
-                        } else {
-                            ui.label(RichText::new(self.text("No source", "ソースなし")).weak());
-                        }
                     });
-                    ui.add_space(8.0);
-                }
-
-                ui.separator();
-                ui.label(RichText::new(self.text("Discovered on LAN", "LAN で検出")).strong());
-                if self.discovered.is_empty() {
-                    ui.label(
-                        RichText::new(self.text(
-                            "Searching for OMT sources…",
-                            "OMT ソースを検索しています…",
-                        ))
-                        .weak(),
-                    );
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("mv-discovered")
-                    .max_height(260.0)
-                    .show(ui, |ui| {
-                        let discovered = self.discovered.clone();
-                        for source in &discovered {
-                            ui.horizontal_wrapped(|ui| {
-                                let response = ui
-                                    .add(
-                                        egui::Label::new(RichText::new(&source.name))
-                                            .sense(Sense::drag()),
+                    ui.add_space(6.0);
+                    Frame::new()
+                        .fill(chrome.surface)
+                        .stroke(Stroke::new(1.0, chrome.border))
+                        .corner_radius(CornerRadius::from(8.0))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            if let Some(url) = pane.url.as_ref() {
+                                if let Some(entry) = self.sources.get(url) {
+                                    ui.horizontal(|ui| {
+                                        status_dot(ui, source_status_color(chrome, entry));
+                                        ui.label(
+                                            RichText::new(self.status_text(entry))
+                                                .color(chrome.text)
+                                                .strong(),
+                                        );
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            self.text("Clear", "解除"),
+                                                        )
+                                                        .frame_when_inactive(false),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    actions.push(Action::ClearPane);
+                                                }
+                                            },
+                                        );
+                                    });
+                                    if entry.error.is_some()
+                                        && ui
+                                            .button(self.text("Retry now", "今すぐ再試行"))
+                                            .clicked()
+                                    {
+                                        actions.push(Action::Retry(url.clone()));
+                                    }
+                                }
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(url)
+                                            .small()
+                                            .monospace()
+                                            .color(chrome.text_muted),
                                     )
-                                    .on_hover_text(&source.url);
-                                if response.drag_started() {
-                                    self.drag_source = Some(source.url.clone());
-                                }
-                                if ui.small_button(self.text("Assign", "割当")).clicked() {
-                                    actions.push(Action::AssignAuto(source.url.clone()));
-                                }
-                                ui.label(
-                                    RichText::new(format!("{} · {}", source.host, source.url))
-                                        .small()
-                                        .weak(),
+                                    .truncate(),
                                 );
+                            } else {
+                                ui.label(
+                                    RichText::new(self.text("No source", "ソースなし"))
+                                        .color(chrome.text_muted),
+                                );
+                            }
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(self.text("Label", "ラベル"))
+                                        .size(12.0)
+                                        .color(chrome.text_muted),
+                                );
+                                let mut label = pane.label.clone();
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut label)
+                                            .desired_width(ui.available_width()),
+                                    )
+                                    .changed()
+                                {
+                                    actions.push(Action::Label {
+                                        pane: selected,
+                                        label,
+                                    });
+                                }
                             });
-                        }
-                    });
-                ui.add_space(6.0);
-                ui.separator();
-                ui.label(RichText::new(self.text("Receiving", "受信中")).strong());
-                let entries: Vec<(String, String, String, String)> = self
-                    .sources
-                    .iter()
-                    .map(|(url, entry)| {
-                        let counters = entry.shared.counters();
-                        (
-                            url.clone(),
-                            self.status_text(entry).to_string(),
-                            entry
-                                .texture
-                                .as_ref()
-                                .map(|texture| {
-                                    format!("{}×{}", texture.frame.width, texture.frame.height)
-                                })
-                                .unwrap_or_else(|| "—".to_string()),
-                            format!(
-                                "rx {} · replaced {}",
-                                counters.frames_received, counters.frames_replaced
-                            ),
-                        )
-                    })
-                    .collect();
-                if entries.is_empty() {
-                    ui.label(RichText::new(self.text("No active receivers", "受信中のソースなし")).weak());
+                            ui.add_space(2.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(self.text("Picture", "映像"))
+                                        .size(12.0)
+                                        .color(chrome.text_muted),
+                                );
+                                ui.add_space(4.0);
+                                if ui
+                                    .add(egui::Button::selectable(
+                                        pane.fit == MultiviewerFit::Fit,
+                                        "Fit",
+                                    ))
+                                    .on_hover_text(self.text(
+                                        "Show the whole picture; unused space is black.",
+                                        "全体を表示します。余白は黒になります。",
+                                    ))
+                                    .clicked()
+                                {
+                                    actions.push(Action::Fit {
+                                        pane: selected,
+                                        fit: MultiviewerFit::Fit,
+                                    });
+                                }
+                                if ui
+                                    .add(egui::Button::selectable(
+                                        pane.fit == MultiviewerFit::Fill,
+                                        "Fill",
+                                    ))
+                                    .on_hover_text(self.text(
+                                        "Keep aspect ratio and crop overflowing edges.",
+                                        "縦横比を保ち、はみ出す端を切ります。",
+                                    ))
+                                    .clicked()
+                                {
+                                    actions.push(Action::Fit {
+                                        pane: selected,
+                                        fit: MultiviewerFit::Fill,
+                                    });
+                                }
+                            });
+                        });
                 }
-                for (url, status, size, counters) in entries {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(url).small().monospace());
-                        ui.label(RichText::new(status).small());
-                        ui.label(RichText::new(size).small().weak());
-                        ui.label(RichText::new(counters).small().weak());
-                    });
-                }
-                ui.add_space(8.0);
                 if let Some(notice) = self.notice.as_ref() {
-                    ui.separator();
-                    ui.colored_label(Color32::from_rgb(255, 170, 80), notice);
+                    ui.add_space(10.0);
+                    Frame::new()
+                        .fill(chrome.surface)
+                        .stroke(Stroke::new(1.0, chrome.danger))
+                        .corner_radius(CornerRadius::from(6.0))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(notice).small().color(chrome.danger));
+                        });
                 }
             });
     }
@@ -927,23 +977,41 @@ impl MultiviewerApp {
 
     fn draw_canvas(&mut self, root_ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let ctx = root_ui.ctx().clone();
+        let chrome = self.chrome;
         egui::CentralPanel::default()
-            .frame(Frame::NONE.fill(Color32::from_gray(10)))
+            .frame(Frame::NONE.fill(chrome.bg))
             .show(root_ui, |ui| {
                 let canvas = ui.available_rect_before_wrap();
                 ui.allocate_rect(canvas, Sense::hover());
-                let (mut pane_geoms, mut handles) = layout::geometry(&self.history.current, canvas);
+                let mut pane_geoms = layout::geometry(&self.history.current, canvas);
                 if let Some(focus) = self.focus {
                     if let Some(pane) = pane_geoms.iter_mut().find(|pane| pane.id == focus) {
-                        pane.rect = canvas;
+                        pane.rect = layout::fit_aspect(canvas, layout::TILE_ASPECT);
                         pane_geoms.retain(|pane| pane.id == focus);
-                        handles.clear();
                     } else {
                         self.focus = None;
                     }
                 }
 
                 let painter = ui.painter_at(canvas);
+                // The mosaic is fitted inside the canvas, so the empty canvas
+                // around it stays visible as a quiet frame.
+                let mosaic = match self.focus {
+                    Some(_) => layout::fit_aspect(canvas, layout::TILE_ASPECT),
+                    None => layout::mosaic_rect(&self.history.current, canvas),
+                };
+                painter.rect_filled(
+                    mosaic.expand(4.0),
+                    CornerRadius::from(10.0),
+                    Color32::from_black_alpha(45),
+                );
+                painter.rect_stroke(
+                    mosaic,
+                    CornerRadius::ZERO,
+                    Stroke::new(1.0, chrome.border),
+                    StrokeKind::Inside,
+                );
+
                 for geometry in &pane_geoms {
                     let Some(pane) = layout::pane_snapshot(&self.history.current, geometry.id)
                     else {
@@ -966,22 +1034,34 @@ impl MultiviewerApp {
                             actions.push(Action::Focus(geometry.id));
                         }
                     }
-                    // Right-click a pane for the same split/merge actions as
-                    // the toolbar, without having to move the selection first.
                     response.context_menu(|ui| {
-                        ui.label(RichText::new(format!("#{}", geometry.id)).strong());
-                        if ui.button(self.text("Split ↔", "左右に分割")).clicked() {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} #{id}",
+                                self.text("Tile", "タイル"),
+                                id = geometry.id
+                            ))
+                            .strong()
+                            .color(chrome.text),
+                        );
+                        if ui
+                            .button(self.text("Split left/right", "左右に分割"))
+                            .clicked()
+                        {
                             actions.push(Action::Select(geometry.id));
                             actions.push(Action::Split(MultiviewerAxis::Columns));
                             ui.close();
                         }
-                        if ui.button(self.text("Split ↕", "上下に分割")).clicked() {
+                        if ui
+                            .button(self.text("Split top/bottom", "上下に分割"))
+                            .clicked()
+                        {
                             actions.push(Action::Select(geometry.id));
                             actions.push(Action::Split(MultiviewerAxis::Rows));
                             ui.close();
                         }
                         if ui
-                            .button(self.text("Remove pane", "ペインを削除"))
+                            .button(self.text("Remove tile", "タイルを削除"))
                             .clicked()
                         {
                             actions.push(Action::Select(geometry.id));
@@ -1013,113 +1093,98 @@ impl MultiviewerApp {
                     }
                 }
 
-                for (index, handle) in handles.iter().enumerate() {
-                    let response = ui.interact(
-                        handle.hit_rect,
-                        ui.scope_id().with(("mv-handle", index)),
-                        Sense::drag(),
-                    );
-                    let cursor = match handle.axis {
-                        MultiviewerAxis::Columns => CursorIcon::ResizeHorizontal,
-                        MultiviewerAxis::Rows => CursorIcon::ResizeVertical,
-                    };
-                    if response.hovered() || response.dragged() {
-                        ctx.set_cursor_icon(cursor);
-                    }
-                    if response.drag_started() {
-                        self.history.checkpoint();
-                        self.drag_handle = Some(HandleDrag {
-                            path: handle.path.clone(),
-                            node_rect: handle.node_rect,
-                            axis: handle.axis,
-                            start_ratio: handle.ratio,
-                            moved: false,
-                        });
-                    }
-                    if response.dragged()
-                        && let Some(drag) = self.drag_handle.as_mut()
-                        && drag.path == handle.path
-                        && let Some(total_delta) = response.total_drag_delta()
-                    {
-                        // `drag_delta()` is only this frame's movement. Using it
-                        // here would recompute the ratio from `start_ratio` every
-                        // frame, so the divider would snap back instead of
-                        // following the pointer. The total delta is measured
-                        // from the start of this drag.
-                        let extent = match drag.axis {
-                            MultiviewerAxis::Columns => drag.node_rect.width(),
-                            MultiviewerAxis::Rows => drag.node_rect.height(),
-                        };
-                        let delta_axis = match drag.axis {
-                            MultiviewerAxis::Columns => total_delta.x,
-                            MultiviewerAxis::Rows => total_delta.y,
-                        };
-                        if extent > 1.0 && delta_axis.abs() > 0.01 {
-                            let (lo, hi) = layout::ratio_bounds(
-                                &self.history.current,
-                                &drag.path,
-                                extent,
-                                MIN_PANE_EXTENT,
-                            )
-                            .unwrap_or((0.01, 0.99));
-                            let value = (drag.start_ratio + delta_axis / extent).clamp(lo, hi);
-                            if layout::set_ratio(&mut self.history.current, &drag.path, value) {
-                                drag.moved = true;
-                            }
-                        }
-                    }
-                    if response.drag_stopped()
-                        && self
-                            .drag_handle
-                            .as_ref()
-                            .is_some_and(|drag| drag.path == handle.path)
-                    {
-                        let moved = self.drag_handle.as_ref().is_some_and(|drag| drag.moved);
-                        self.drag_handle = None;
-                        if moved {
-                            self.changed();
+                // A visible toolbar on the selected tile makes split/remove
+                // discoverable without hunting through the top bar.
+                if let Some(selected) = self.selected
+                    && self.focus != Some(selected)
+                    && let Some(geometry) = pane_geoms.iter().find(|pane| pane.id == selected)
+                {
+                    self.draw_tile_toolbar(ui, geometry, actions);
+                }
+
+                // Show where a dragged source will land: the whole tile to
+                // replace, or the half that will become a new tile.
+                if self.drag_source.is_some()
+                    && let Some(pointer) = ctx.input(|input| input.pointer.interact_pos())
+                    && let Some(target) = pane_geoms
+                        .iter()
+                        .rev()
+                        .find(|pane| pane.rect.contains(pointer))
+                {
+                    let (zone, label) =
+                        if let Some((axis, after)) = layout::edge_drop_axis(target.rect, pointer) {
+                            let half = match axis {
+                                MultiviewerAxis::Columns => {
+                                    let mid = target.rect.center().x;
+                                    if after {
+                                        Rect::from_min_max(
+                                            Pos2::new(mid, target.rect.top()),
+                                            target.rect.max,
+                                        )
+                                    } else {
+                                        Rect::from_min_max(
+                                            target.rect.min,
+                                            Pos2::new(mid, target.rect.bottom()),
+                                        )
+                                    }
+                                }
+                                MultiviewerAxis::Rows => {
+                                    let mid = target.rect.center().y;
+                                    if after {
+                                        Rect::from_min_max(
+                                            Pos2::new(target.rect.left(), mid),
+                                            target.rect.max,
+                                        )
+                                    } else {
+                                        Rect::from_min_max(
+                                            target.rect.min,
+                                            Pos2::new(target.rect.right(), mid),
+                                        )
+                                    }
+                                }
+                            };
+                            (half, self.text("Release to split here", "ここで分割"))
                         } else {
-                            self.history.discard_noop_checkpoint();
-                        }
-                    }
-                    // Always show a quiet divider so the resize handles are
-                    // discoverable even when the adjacent panes have the same
-                    // background; highlight it while hovered or dragged.
-                    let (start, end) = match handle.axis {
-                        MultiviewerAxis::Columns => {
-                            let x =
-                                handle.node_rect.left() + handle.node_rect.width() * handle.ratio;
                             (
-                                Pos2::new(x, handle.node_rect.top()),
-                                Pos2::new(x, handle.node_rect.bottom()),
+                                target.rect,
+                                self.text("Release to place source", "ここに配置"),
                             )
-                        }
-                        MultiviewerAxis::Rows => {
-                            let y =
-                                handle.node_rect.top() + handle.node_rect.height() * handle.ratio;
-                            (
-                                Pos2::new(handle.node_rect.left(), y),
-                                Pos2::new(handle.node_rect.right(), y),
-                            )
-                        }
-                    };
-                    painter.line_segment([start, end], Stroke::new(1.0, Color32::from_gray(70)));
-                    if response.hovered() || response.dragged() {
-                        painter.line_segment(
-                            [start, end],
-                            Stroke::new(2.0, Color32::from_rgb(90, 170, 255)),
-                        );
-                    }
+                        };
+                    let accent = chrome.accent;
+                    painter.rect_filled(
+                        zone,
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 90),
+                    );
+                    painter.rect_stroke(
+                        zone,
+                        CornerRadius::ZERO,
+                        Stroke::new(2.0, accent),
+                        StrokeKind::Inside,
+                    );
+                    painter.text(
+                        zone.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional(14.0),
+                        Color32::WHITE,
+                    );
                 }
 
                 if self.focus.is_some() {
-                    painter.text(
-                        canvas.right_top() + Vec2::new(-12.0, 12.0),
-                        Align2::RIGHT_TOP,
-                        "Esc",
-                        FontId::monospace(12.0),
-                        Color32::from_white_alpha(160),
+                    let text = self.text("Esc to exit focus", "Esc でフォーカス解除");
+                    let galley = painter.layout_no_wrap(
+                        text.to_string(),
+                        FontId::proportional(11.0),
+                        chrome.text,
                     );
+                    let size = galley.size();
+                    let hint = Rect::from_min_size(
+                        Pos2::new(canvas.right() - size.x - 24.0, canvas.top() + 12.0),
+                        size + Vec2::new(16.0, 8.0),
+                    );
+                    painter.rect_filled(hint, CornerRadius::from(6.0), chrome.panel);
+                    painter.galley(hint.center() - size / 2.0, galley, chrome.text);
                 }
 
                 if (self.drag_source.is_some() || self.drag_pane.is_some())
@@ -1133,6 +1198,91 @@ impl MultiviewerApp {
             });
     }
 
+    fn draw_tile_toolbar(
+        &self,
+        ui: &mut egui::Ui,
+        geometry: &PaneGeometry,
+        actions: &mut Vec<Action>,
+    ) {
+        let chrome = self.chrome;
+        let pane = geometry.rect;
+        let wide = pane.width() >= 440.0;
+        let bar_width = if wide { 330.0 } else { 64.0 };
+        if pane.width() < bar_width + 16.0 || pane.height() < 56.0 {
+            return;
+        }
+        let bar_rect = Rect::from_min_size(
+            Pos2::new(pane.right() - bar_width - 8.0, pane.top() + 8.0),
+            Vec2::new(bar_width, 30.0),
+        );
+        let painter = ui.painter();
+        painter.rect_filled(bar_rect, CornerRadius::from(6.0), chrome.panel);
+        painter.rect_stroke(
+            bar_rect,
+            CornerRadius::from(6.0),
+            Stroke::new(1.0, chrome.border),
+            StrokeKind::Inside,
+        );
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(bar_rect.shrink(2.0))
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                if wide {
+                    let style = |text: &str| {
+                        egui::Button::new(RichText::new(text).color(chrome.text))
+                            .frame_when_inactive(false)
+                    };
+                    if ui
+                        .add(style(self.text("Split left/right", "左右に分割")))
+                        .clicked()
+                    {
+                        actions.push(Action::Select(geometry.id));
+                        actions.push(Action::Split(MultiviewerAxis::Columns));
+                    }
+                    if ui
+                        .add(style(self.text("Split top/bottom", "上下に分割")))
+                        .clicked()
+                    {
+                        actions.push(Action::Select(geometry.id));
+                        actions.push(Action::Split(MultiviewerAxis::Rows));
+                    }
+                    if ui.add(style(self.text("Remove", "削除"))).clicked() {
+                        actions.push(Action::Select(geometry.id));
+                        actions.push(Action::RemovePane);
+                    }
+                } else {
+                    ui.menu_button(self.text("Edit", "編集"), |ui| {
+                        if ui
+                            .button(self.text("Split left/right", "左右に分割"))
+                            .clicked()
+                        {
+                            actions.push(Action::Select(geometry.id));
+                            actions.push(Action::Split(MultiviewerAxis::Columns));
+                            ui.close();
+                        }
+                        if ui
+                            .button(self.text("Split top/bottom", "上下に分割"))
+                            .clicked()
+                        {
+                            actions.push(Action::Select(geometry.id));
+                            actions.push(Action::Split(MultiviewerAxis::Rows));
+                            ui.close();
+                        }
+                        if ui
+                            .button(self.text("Remove tile", "タイルを削除"))
+                            .clicked()
+                        {
+                            actions.push(Action::Select(geometry.id));
+                            actions.push(Action::RemovePane);
+                            ui.close();
+                        }
+                    });
+                }
+            },
+        );
+    }
+
     fn draw_pane(
         &self,
         ui: &egui::Ui,
@@ -1140,20 +1290,14 @@ impl MultiviewerApp {
         geometry: &PaneGeometry,
         pane: &MultiviewerPane,
     ) {
+        let chrome = self.chrome;
         let rect = geometry.rect;
-        painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_gray(8));
-        // The footer strip is chrome drawn over the pane. Fit/Fill must use the
-        // area above it, otherwise the picture is centred on the full pane and
-        // its bottom letterbox disappears behind the footer (top-heavy bars).
+        painter.rect_filled(rect, CornerRadius::ZERO, chrome.surface);
+        // The tile itself is exactly 16:9, so the picture uses the whole tile.
+        // The label footer is drawn over it as an overlay instead of shrinking
+        // the picture area (which would break the 16:9 fit).
         let show_bar = rect.height() >= 28.0 && rect.width() >= 54.0;
-        let content = if show_bar {
-            Rect::from_min_max(
-                rect.min,
-                Pos2::new(rect.right(), (rect.bottom() - 25.0).max(rect.top())),
-            )
-        } else {
-            rect
-        };
+        let content = rect;
         let entry = pane.url.as_ref().and_then(|url| self.sources.get(url));
         let mut has_fresh_video = false;
         if let Some(entry) = entry
@@ -1173,39 +1317,48 @@ impl MultiviewerApp {
             }
         }
 
+        let footer_offset = if show_bar { 12.0 } else { 0.0 };
         if !has_fresh_video {
-            let (status, detail) = match entry {
-                None => (self.text("No source", "ソースなし").to_string(), None),
-                Some(entry) => {
-                    let status = self.status_text(entry);
-                    let detail = entry.error.clone();
-                    (status, detail)
-                }
-            };
-            let center = content.center();
+            let center = content.center() - Vec2::new(0.0, footer_offset);
             if content.height() > 46.0 && content.width() > 80.0 {
-                painter.text(
-                    center - Vec2::new(0.0, 8.0),
-                    Align2::CENTER_CENTER,
-                    status,
-                    FontId::proportional(14.0),
-                    Color32::from_gray(205),
-                );
-                if let Some(detail) = detail {
-                    let short: String = detail.chars().take(100).collect();
-                    painter.text(
-                        center + Vec2::new(0.0, 12.0),
-                        Align2::CENTER_CENTER,
-                        short,
-                        FontId::proportional(11.0),
-                        Color32::from_rgb(255, 170, 90),
-                    );
+                match entry {
+                    None => {
+                        if self.selected == Some(pane.id) {
+                            painter.text(
+                                center,
+                                Align2::CENTER_CENTER,
+                                self.text("Drop a source", "ソースをドロップ"),
+                                FontId::proportional(13.0),
+                                chrome.text_muted,
+                            );
+                        }
+                    }
+                    Some(entry) => {
+                        let detail = entry.error.clone();
+                        painter.text(
+                            center - Vec2::new(0.0, if detail.is_some() { 8.0 } else { 0.0 }),
+                            Align2::CENTER_CENTER,
+                            self.status_text(entry),
+                            FontId::proportional(14.0),
+                            chrome.text,
+                        );
+                        if let Some(detail) = detail {
+                            let short: String = detail.chars().take(100).collect();
+                            painter.text(
+                                center + Vec2::new(0.0, 12.0),
+                                Align2::CENTER_CENTER,
+                                short,
+                                FontId::proportional(11.0),
+                                chrome.danger,
+                            );
+                        }
+                    }
                 }
             }
         } else if entry.is_some_and(|entry| entry.state != SessionState::Connected) {
             painter.rect_filled(content, CornerRadius::ZERO, Color32::from_black_alpha(115));
             painter.text(
-                content.center(),
+                content.center() - Vec2::new(0.0, footer_offset),
                 Align2::CENTER_CENTER,
                 entry
                     .map(|entry| self.status_text(entry))
@@ -1216,35 +1369,64 @@ impl MultiviewerApp {
         }
 
         if show_bar {
-            let bar = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 25.0), rect.max);
-            painter.rect_filled(bar, CornerRadius::ZERO, Color32::from_black_alpha(185));
+            let bar = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 24.0), rect.max);
+            painter.rect_filled(
+                bar,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(
+                    chrome.panel.r(),
+                    chrome.panel.g(),
+                    chrome.panel.b(),
+                    225,
+                ),
+            );
             let label = if !pane.label.is_empty() {
                 pane.label.clone()
             } else if let Some(url) = pane.url.as_ref() {
                 url.rsplit('/').next().unwrap_or(url).to_string()
             } else {
-                self.text("Empty", "空き").to_string()
+                format!("{} {}", self.text("Tile", "タイル"), pane.id)
             };
+            let mut text_left = bar.left() + 8.0;
+            if let Some(entry) = entry {
+                painter.circle_filled(
+                    Pos2::new(text_left + 3.0, bar.center().y),
+                    3.5,
+                    source_status_color(chrome, entry),
+                );
+                text_left += 12.0;
+            }
             painter.text(
-                Pos2::new(bar.left() + 7.0, bar.center().y),
+                Pos2::new(text_left, bar.center().y),
                 Align2::LEFT_CENTER,
                 label,
                 FontId::proportional(12.0),
-                Color32::from_gray(235),
+                if entry.is_some() {
+                    chrome.text
+                } else {
+                    chrome.text_muted
+                },
             );
             if has_fresh_video
                 && self.show_meters
                 && rect.width() >= 150.0
                 && let Some(entry) = entry
             {
-                draw_meter(painter, bar, entry.shared.audio_levels());
+                draw_meter(painter, bar, entry.shared.audio_levels(), chrome);
             }
         }
+        // A quiet border keeps neighbouring tiles visually separate.
+        painter.rect_stroke(
+            rect,
+            CornerRadius::ZERO,
+            Stroke::new(1.0, chrome.border),
+            StrokeKind::Inside,
+        );
         if self.selected == Some(pane.id) {
             painter.rect_stroke(
                 rect,
                 CornerRadius::ZERO,
-                Stroke::new(2.0, Color32::from_rgb(80, 165, 255)),
+                Stroke::new(2.0, chrome.accent),
                 StrokeKind::Inside,
             );
         }
@@ -1299,6 +1481,7 @@ impl MultiviewerApp {
                     });
                     self.history.replace(next);
                     self.selected = Some(new_id);
+                    self.focus = None;
                     self.changed();
                 }
             } else {
@@ -1315,11 +1498,45 @@ impl MultiviewerApp {
             }
         }
     }
+
+    fn apply_theme_if_needed(&mut self, ctx: &egui::Context) {
+        let system_dark = matches!(ctx.system_theme(), Some(egui::Theme::Dark));
+        let dark = match self.theme {
+            ThemePreference::Dark => true,
+            ThemePreference::Light => false,
+            ThemePreference::System => system_dark,
+        };
+        if self.last_theme_dark == Some(dark) {
+            return;
+        }
+        self.chrome = UiChrome::resolve(self.theme, system_dark);
+        self.chrome.apply_to_context(ctx, dark);
+        ctx.all_styles_mut(|style| {
+            style.spacing.button_padding = egui::vec2(10.0, 5.0);
+            style.spacing.menu_margin = Margin::same(8);
+            for widget in [
+                &mut style.visuals.widgets.noninteractive,
+                &mut style.visuals.widgets.inactive,
+                &mut style.visuals.widgets.hovered,
+                &mut style.visuals.widgets.active,
+                &mut style.visuals.widgets.open,
+            ] {
+                widget.corner_radius = CornerRadius::from(6.0);
+            }
+            style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, self.chrome.border);
+            style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, self.chrome.text_muted);
+            style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, self.chrome.accent);
+            style.visuals.window_corner_radius = CornerRadius::from(8.0);
+            style.visuals.menu_corner_radius = CornerRadius::from(8.0);
+        });
+        self.last_theme_dark = Some(dark);
+    }
 }
 
 impl eframe::App for MultiviewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.apply_theme_if_needed(&ctx);
         let mut actions = Vec::new();
         self.handle_keys(&ctx, &mut actions);
         self.poll_discovery();
@@ -1339,7 +1556,78 @@ impl eframe::App for MultiviewerApp {
     }
 }
 
-fn draw_meter(painter: &egui::Painter, bar: Rect, levels: AudioLevels) {
+fn template_thumb(ui: &mut egui::Ui, template: Template, japanese: bool, chrome: UiChrome) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(72.0, 74.0), Sense::click());
+    let fill = if response.hovered() {
+        chrome.surface_active
+    } else {
+        chrome.surface
+    };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::from(6.0), fill);
+    if response.hovered() {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::from(6.0),
+            Stroke::new(1.0, chrome.accent),
+            StrokeKind::Inside,
+        );
+    }
+    let thumb = Rect::from_min_size(rect.min + Vec2::new(6.0, 6.0), Vec2::new(60.0, 42.0));
+    let tile_color = if response.hovered() {
+        chrome.accent
+    } else {
+        chrome.text_muted
+    };
+    for pane in layout::geometry(&template.build(), thumb) {
+        ui.painter()
+            .rect_filled(pane.rect.shrink(0.8), CornerRadius::from(1.0), tile_color);
+    }
+    ui.painter().text(
+        Pos2::new(rect.center().x, rect.bottom() - 12.0),
+        Align2::CENTER_CENTER,
+        template.label(japanese),
+        FontId::proportional(11.0),
+        chrome.text,
+    );
+    response.clicked()
+}
+
+fn section_title(ui: &mut egui::Ui, chrome: UiChrome, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .size(11.0)
+            .strong()
+            .color(chrome.text_muted),
+    );
+}
+
+fn status_dot(ui: &mut egui::Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+fn source_status_color(chrome: UiChrome, entry: &SourceEntry) -> Color32 {
+    if entry.error.is_some() && entry.state == SessionState::Stopped {
+        return chrome.danger;
+    }
+    match entry.state {
+        SessionState::Connected => {
+            if entry
+                .last_frame_at
+                .is_some_and(|at| at.elapsed() <= FRAME_STALE_AFTER)
+            {
+                Color32::from_rgb(85, 205, 125)
+            } else {
+                Color32::from_rgb(245, 190, 65)
+            }
+        }
+        SessionState::Connecting | SessionState::Reconnecting => Color32::from_rgb(245, 190, 65),
+        SessionState::Stopping | SessionState::Stopped => chrome.text_muted,
+    }
+}
+
+fn draw_meter(painter: &egui::Painter, bar: Rect, levels: AudioLevels, chrome: UiChrome) {
     if levels.channels == 0 {
         return;
     }
@@ -1349,7 +1637,7 @@ fn draw_meter(painter: &egui::Painter, bar: Rect, levels: AudioLevels) {
     for (index, peak) in [levels.peak_l, levels.peak_r].into_iter().enumerate() {
         let y = bar.top() + 6.0 + index as f32 * 6.0;
         let track = Rect::from_min_size(Pos2::new(left, y), Vec2::new(meter_w, 3.0));
-        painter.rect_filled(track, CornerRadius::ZERO, Color32::from_gray(70));
+        painter.rect_filled(track, CornerRadius::from(1.0), chrome.border);
         let level = peak.clamp(0.0, 1.0);
         if level > 0.0001 {
             let color = if level > 0.94 {
@@ -1363,7 +1651,7 @@ fn draw_meter(painter: &egui::Painter, bar: Rect, levels: AudioLevels) {
                 Pos2::new(left, y),
                 Vec2::new((meter_w * level).max(1.0), 3.0),
             );
-            painter.rect_filled(fill, CornerRadius::ZERO, color);
+            painter.rect_filled(fill, CornerRadius::from(1.0), color);
         }
     }
 }

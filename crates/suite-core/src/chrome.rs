@@ -1,7 +1,7 @@
-//! Application chrome colors for dark / light Studio Monitor themes.
+//! Shared egui chrome colors for dark / light tool themes.
 
+use crate::ThemePreference;
 use egui::Color32;
-use suite_core::ThemePreference;
 
 /// Resolved UI palette for the current theme preference.
 #[derive(Debug, Clone, Copy)]
@@ -69,7 +69,7 @@ impl UiChrome {
         }
     }
 
-    /// Apply palette into egui visuals (keeps widget chrome close to the old look).
+    /// Apply the palette and base spacing to an egui context.
     pub fn apply_to_context(self, ctx: &egui::Context, dark: bool) {
         let mut visuals = if dark {
             egui::Visuals::dark()
@@ -92,8 +92,14 @@ impl UiChrome {
         visuals.selection.stroke.color = self.accent;
         visuals.window_stroke = egui::Stroke::new(1.0, self.border);
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border);
+        // Keep menus/popups on the same theme as the rest of the tool.
+        ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
         ctx.set_visuals(visuals);
-        // Match Test Patterns: UI chrome text should not be drag-selectable.
+        // UI chrome text should not be drag-selectable.
         // Slightly roomier default spacing so panels feel less cramped.
         ctx.all_styles_mut(|style| {
             style.interaction.selectable_labels = false;

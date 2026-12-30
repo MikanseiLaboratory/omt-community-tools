@@ -4,7 +4,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod chrome;
 mod frame_prep;
 mod output;
 mod overlay;

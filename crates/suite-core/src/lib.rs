@@ -2,6 +2,7 @@
 
 #![deny(missing_docs)]
 
+mod chrome;
 mod config;
 mod fonts;
 mod i18n;
@@ -11,6 +12,8 @@ mod simd;
 mod theme;
 mod version;
 
+#[cfg(feature = "egui-fonts")]
+pub use chrome::UiChrome;
 pub use config::{
     DiscoveryServerConfig, LauncherConfig, MULTIVIEWER_SCHEMA_VERSION, MultiviewerAxis,
     MultiviewerConfig, MultiviewerFit, MultiviewerLayout, MultiviewerPane, OutputConfig,

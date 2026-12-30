@@ -5,7 +5,7 @@
 use arbitrary::Arbitrary;
 use emath::{Pos2, Rect, Vec2};
 use libfuzzer_sys::fuzz_target;
-use multiviewer_core::{self as layout, Branch, LayoutHistory, MIN_PANE_EXTENT, Template};
+use multiviewer_core::{self as layout, LayoutHistory, TILE_ASPECT, Template};
 use suite_core::{MultiviewerAxis, MultiviewerFit, MultiviewerLayout};
 
 #[derive(Debug, Arbitrary)]
@@ -31,10 +31,6 @@ enum Op {
     Swap {
         a: u16,
         b: u16,
-    },
-    SetRatio {
-        path: Vec<bool>,
-        value: f32,
     },
     Update {
         target: u16,
@@ -66,15 +62,18 @@ fn check(layout: &MultiviewerLayout) {
         Rect::from_min_size(Pos2::ZERO, Vec2::new(1.0, 1.0)),
     ] {
         let panes = layout::panes(layout);
-        let (geometries, handles) = layout::geometry(layout, canvas);
+        let geometries = layout::geometry(layout, canvas);
         assert_eq!(geometries.len(), panes.len());
-        assert_eq!(handles.len(), panes.len().saturating_sub(1));
+        let mosaic = layout::mosaic_rect(layout, canvas);
         let mut area = 0.0_f32;
         for (index, geometry) in geometries.iter().enumerate() {
             let rect = geometry.rect;
             assert!(rect.width().is_finite() && rect.height().is_finite());
             assert!(rect.width() >= -0.05 && rect.height() >= -0.05);
             assert!(canvas.expand(0.05).contains_rect(rect));
+            if rect.height() > 0.0 {
+                assert!((rect.width() / rect.height() - TILE_ASPECT).abs() < 0.01);
+            }
             area += rect.width().max(0.0) * rect.height().max(0.0);
             for other in &geometries[index + 1..] {
                 let intersection = rect.intersect(other.rect);
@@ -82,12 +81,8 @@ fn check(layout: &MultiviewerLayout) {
                 assert!(overlap <= 0.05);
             }
         }
-        let expected = canvas.width() * canvas.height();
+        let expected = mosaic.width() * mosaic.height();
         assert!((area - expected).abs() <= expected.max(1.0) * 0.003 + 0.1);
-        for handle in &handles {
-            assert!(handle.ratio.is_finite());
-            assert!((0.01..=0.99).contains(&handle.ratio));
-        }
     }
 }
 
@@ -130,17 +125,6 @@ fn apply(history: &mut LayoutHistory, op: Op) {
         Op::Swap { a, b } => {
             let mut next = history.current.clone();
             if layout::swap_panes(&mut next, u64::from(a), u64::from(b)) {
-                history.replace(next);
-            }
-        }
-        Op::SetRatio { path, value } => {
-            let path: Vec<Branch> = path
-                .into_iter()
-                .take(16)
-                .map(|bit| if bit { Branch::First } else { Branch::Second })
-                .collect();
-            let mut next = history.current.clone();
-            if layout::set_ratio(&mut next, &path, value) {
                 history.replace(next);
             }
         }
@@ -198,23 +182,5 @@ fuzz_target!(|data: &[u8]| {
         check(&probe.current);
         assert!(probe.redo());
         assert_eq!(probe.current, before);
-    }
-    // A divider edit must remain valid even when the canvas is too small for
-    // every pane to keep its preferred minimum size.
-    let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 3000.0));
-    let (_, handles) = layout::geometry(&history.current, canvas);
-    for handle in handles.into_iter().take(16) {
-        let extent = match handle.axis {
-            MultiviewerAxis::Columns => handle.node_rect.width(),
-            MultiviewerAxis::Rows => handle.node_rect.height(),
-        };
-        if let Some((lo, hi)) =
-            layout::ratio_bounds(&history.current, &handle.path, extent, MIN_PANE_EXTENT)
-        {
-            let mut copy = history.current.clone();
-            let value = lo + (hi - lo) * 0.5;
-            assert!(layout::set_ratio(&mut copy, &handle.path, value));
-            check(&copy);
-        }
     }
 });

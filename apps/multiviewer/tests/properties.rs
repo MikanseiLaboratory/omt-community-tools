@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use egui::{Pos2, Rect, Vec2};
-use omt_multiviewer::layout::{self, Branch, LayoutHistory, MIN_PANE_EXTENT, Template};
+use omt_multiviewer::layout::{self, LayoutHistory, TILE_ASPECT, Template};
 use proptest::prelude::*;
 use suite_core::{MultiviewerAxis, MultiviewerConfig, MultiviewerFit, MultiviewerLayout};
 
@@ -24,10 +24,6 @@ enum Op {
     Swap {
         a: u16,
         b: u16,
-    },
-    SetRatio {
-        path: Vec<bool>,
-        hundredths: i16,
     },
     Update {
         target: u16,
@@ -50,12 +46,6 @@ fn axis(bit: bool) -> MultiviewerAxis {
     }
 }
 
-fn path(bits: &[bool]) -> Vec<Branch> {
-    bits.iter()
-        .map(|bit| if *bit { Branch::First } else { Branch::Second })
-        .collect()
-}
-
 fn op_strategy() -> BoxedStrategy<Op> {
     prop_oneof![
         (1_u16..100, any::<bool>()).prop_map(|(target, axis)| Op::SplitNext { target, axis }),
@@ -68,12 +58,6 @@ fn op_strategy() -> BoxedStrategy<Op> {
         }),
         (1_u16..100).prop_map(|target| Op::Remove { target }),
         (1_u16..100, 1_u16..100).prop_map(|(a, b)| Op::Swap { a, b }),
-        (prop::collection::vec(any::<bool>(), 0..12), -200_i16..300).prop_map(
-            |(bits, hundredths)| Op::SetRatio {
-                path: bits,
-                hundredths,
-            }
-        ),
         (1_u16..100, 0_u8..32, any::<u8>(), any::<bool>()).prop_map(
             |(target, url_index, label, fill)| Op::Update {
                 target,
@@ -82,7 +66,7 @@ fn op_strategy() -> BoxedStrategy<Op> {
                 fill,
             }
         ),
-        (0_usize..8).prop_map(|index| Op::Template { index }),
+        (0_usize..Template::ALL.len()).prop_map(|index| Op::Template { index }),
         Just(Op::Undo),
         Just(Op::Redo),
     ]
@@ -121,15 +105,6 @@ fn apply(history: &mut LayoutHistory, op: Op) {
         Op::Swap { a, b } => {
             let mut next = history.current.clone();
             if layout::swap_panes(&mut next, u64::from(a), u64::from(b)) {
-                history.replace(next);
-            }
-        }
-        Op::SetRatio {
-            path: bits,
-            hundredths,
-        } => {
-            let mut next = history.current.clone();
-            if layout::set_ratio(&mut next, &path(&bits), f32::from(hundredths) / 100.0) {
                 history.replace(next);
             }
         }
@@ -173,14 +148,17 @@ fn apply(history: &mut LayoutHistory, op: Op) {
 
 fn assert_geometry(layout: &MultiviewerLayout, canvas: Rect) {
     let panes = layout::panes(layout);
-    let (geometries, handles) = layout::geometry(layout, canvas);
+    let geometries = layout::geometry(layout, canvas);
     assert_eq!(geometries.len(), panes.len());
-    assert_eq!(handles.len(), panes.len().saturating_sub(1));
     assert_eq!(
         panes.iter().map(|pane| pane.id).collect::<Vec<_>>(),
         geometries.iter().map(|pane| pane.id).collect::<Vec<_>>()
     );
     let tolerance = 0.05;
+    let mosaic = layout::mosaic_rect(layout, canvas);
+    assert!(mosaic.width().is_finite() && mosaic.height().is_finite());
+    assert!(mosaic.width() > 0.0 && mosaic.height() > 0.0);
+    assert!(canvas.expand(tolerance).contains_rect(mosaic));
     let mut area = 0.0_f32;
     for (index, geometry) in geometries.iter().enumerate() {
         let rect = geometry.rect;
@@ -189,6 +167,13 @@ fn assert_geometry(layout: &MultiviewerLayout, canvas: Rect) {
         assert!(rect.width() >= -tolerance);
         assert!(rect.height() >= -tolerance);
         assert!(canvas.expand(tolerance).contains_rect(rect));
+        assert!(
+            (rect.width() / rect.height() - TILE_ASPECT).abs() < 0.01,
+            "pane {} is not 16:9: {}x{}",
+            geometry.id,
+            rect.width(),
+            rect.height()
+        );
         area += rect.width().max(0.0) * rect.height().max(0.0);
         for other in &geometries[index + 1..] {
             let intersection = rect.intersect(other.rect);
@@ -196,18 +181,12 @@ fn assert_geometry(layout: &MultiviewerLayout, canvas: Rect) {
             assert!(overlap <= 0.05, "panes overlap by {overlap} points^2");
         }
     }
-    let expected = canvas.width() * canvas.height();
+    let expected = mosaic.width() * mosaic.height();
     let slack = expected.max(1.0) * 0.002 + 0.1;
     assert!(
         (area - expected).abs() <= slack,
-        "area {area} != canvas {expected}"
+        "area {area} != mosaic {expected}"
     );
-    for handle in &handles {
-        assert!(handle.ratio.is_finite());
-        assert!((0.01..=0.99).contains(&handle.ratio));
-        assert!(handle.hit_rect.width().is_finite());
-        assert!(handle.hit_rect.height().is_finite());
-    }
 }
 
 fn assert_layout(layout: &MultiviewerLayout) {
@@ -268,90 +247,21 @@ proptest! {
     }
 
     #[test]
-    fn every_divider_roundtrips_its_own_ratio(
-        ops in prop::collection::vec(op_strategy(), 0..40),
-        value in -300_i16..400,
+    fn every_tile_stays_16_9(
+        ops in prop::collection::vec(op_strategy(), 0..48),
     ) {
         let mut history = LayoutHistory::new(MultiviewerLayout::default_grid());
         for op in ops {
             apply(&mut history, op);
         }
-        let layout = history.current;
-        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 3000.0));
-        let (base_geometries, _) = layout::geometry(&layout, canvas);
-        let base_meets_minimum = base_geometries.iter().all(|pane| {
-            pane.rect.width() >= MIN_PANE_EXTENT - 0.05
-                && pane.rect.height() >= MIN_PANE_EXTENT - 0.05
-        });
-        let (_, handles) = layout::geometry(&layout, canvas);
-        for handle in handles {
-            let extent = match handle.axis {
-                MultiviewerAxis::Columns => handle.node_rect.width(),
-                MultiviewerAxis::Rows => handle.node_rect.height(),
-            };
-            let bounds = layout::ratio_bounds(&layout, &handle.path, extent, MIN_PANE_EXTENT);
-            let mut copy = layout.clone();
-            let requested = f32::from(value) / 100.0;
-            prop_assert!(layout::set_ratio(&mut copy, &handle.path, requested));
-            copy.validate().unwrap();
-            let (_, after) = layout::geometry(&copy, canvas);
-            let updated = after
-                .iter()
-                .find(|candidate| candidate.path == handle.path)
-                .expect("the edited divider still exists");
-            let expected = requested.clamp(0.01, 0.99);
-            prop_assert!(
-                (updated.ratio - expected).abs() < 0.001,
-                "path {:?}: stored {} instead of {}",
-                handle.path,
-                updated.ratio,
-                expected
-            );
-
-            if base_meets_minimum && let Some((lo, hi)) = bounds {
-                prop_assert!(lo <= hi);
-                for edge in [lo, hi] {
-                    let mut bounded = layout.clone();
-                    prop_assert!(layout::set_ratio(&mut bounded, &handle.path, edge));
-                    let (panes, _) = layout::geometry(&bounded, canvas);
-                    for pane in panes {
-                        let actual = match handle.axis {
-                            MultiviewerAxis::Columns => pane.rect.width(),
-                            MultiviewerAxis::Rows => pane.rect.height(),
-                        };
-                        prop_assert!(
-                            actual >= MIN_PANE_EXTENT - 0.05,
-                            "pane {} became {} points on {:?}",
-                            pane.id,
-                            actual,
-                            handle.axis
-                        );
-                    }
-                }
+        for canvas in [
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0)),
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 180.0)),
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(1.0, 1.0)),
+        ] {
+            for pane in layout::geometry(&history.current, canvas) {
+                prop_assert!((pane.rect.width() / pane.rect.height() - TILE_ASPECT).abs() < 0.01);
             }
-        }
-    }
-
-    #[test]
-    fn set_ratio_rejects_non_finite_values(
-        bits in any::<u32>(),
-        use_root in any::<bool>(),
-    ) {
-        let value = f32::from_bits(bits);
-        let mut layout = MultiviewerLayout::default_grid();
-        let before = layout.clone();
-        let path = if use_root {
-            Vec::new()
-        } else {
-            vec![Branch::First]
-        };
-        let accepted = layout::set_ratio(&mut layout, &path, value);
-        if value.is_finite() {
-            prop_assert!(accepted);
-            layout.validate().unwrap();
-        } else {
-            prop_assert!(!accepted);
-            prop_assert_eq!(layout, before);
         }
     }
 
@@ -416,7 +326,6 @@ fn pane_id_allocation_does_not_overflow() {
     assert_eq!(layout::next_pane_id(&layout), Some(5));
     let max = MultiviewerLayout::Split {
         axis: MultiviewerAxis::Columns,
-        ratio: 0.5,
         first: Box::new(MultiviewerLayout::Pane {
             id: u64::MAX,
             url: None,

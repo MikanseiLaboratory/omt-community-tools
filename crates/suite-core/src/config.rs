@@ -98,11 +98,12 @@ pub enum MultiviewerLayout {
         fit: MultiviewerFit,
     },
     /// Two child layouts sharing an axis.
+    ///
+    /// The split position is not stored: every pane is a fixed 16:9 tile, so
+    /// the ratio of each split follows from the shape of its two subtrees.
     Split {
         /// Split direction.
         axis: MultiviewerAxis,
-        /// Fraction of the node's extent given to `first`.
-        ratio: f32,
         /// First (left or top) child.
         first: Box<MultiviewerLayout>,
         /// Second (right or bottom) child.
@@ -115,19 +116,16 @@ impl MultiviewerLayout {
     pub fn default_grid() -> Self {
         let top = Self::Split {
             axis: MultiviewerAxis::Columns,
-            ratio: 0.5,
             first: Box::new(Self::pane(1)),
             second: Box::new(Self::pane(2)),
         };
         let bottom = Self::Split {
             axis: MultiviewerAxis::Columns,
-            ratio: 0.5,
             first: Box::new(Self::pane(3)),
             second: Box::new(Self::pane(4)),
         };
         Self::Split {
             axis: MultiviewerAxis::Rows,
-            ratio: 0.5,
             first: Box::new(top),
             second: Box::new(bottom),
         }
@@ -186,15 +184,7 @@ impl MultiviewerLayout {
                     urls.insert(url.to_string());
                 }
             }
-            Self::Split {
-                ratio,
-                first,
-                second,
-                ..
-            } => {
-                if !ratio.is_finite() || !(0.01..=0.99).contains(ratio) {
-                    return Err(format!("split ratio {ratio} is outside 0.01..=0.99"));
-                }
+            Self::Split { first, second, .. } => {
                 first.validate_node(ids, urls, panes)?;
                 second.validate_node(ids, urls, panes)?;
             }
@@ -902,10 +892,9 @@ mod tests {
     }
 
     #[test]
-    fn multiviewer_rejects_duplicate_ids_and_bad_ratios() {
+    fn multiviewer_rejects_duplicate_ids() {
         let duplicate = MultiviewerLayout::Split {
             axis: MultiviewerAxis::Columns,
-            ratio: 0.5,
             first: Box::new(MultiviewerLayout::Pane {
                 id: 1,
                 url: None,
@@ -920,24 +909,44 @@ mod tests {
             }),
         };
         assert!(duplicate.validate().is_err());
+    }
 
-        let bad_ratio = MultiviewerLayout::Split {
-            axis: MultiviewerAxis::Rows,
-            ratio: 1.5,
-            first: Box::new(MultiviewerLayout::Pane {
-                id: 1,
-                url: None,
-                label: String::new(),
-                fit: MultiviewerFit::Fit,
-            }),
-            second: Box::new(MultiviewerLayout::Pane {
-                id: 2,
-                url: None,
-                label: String::new(),
-                fit: MultiviewerFit::Fit,
-            }),
-        };
-        assert!(bad_ratio.validate().is_err());
+    #[test]
+    fn multiviewer_ignores_legacy_split_ratios() {
+        // Layouts written before tiles were fixed at 16:9 stored a `ratio` on
+        // every split. The field is now derived from the tree shape, so old
+        // files must still load (the value is simply ignored).
+        let legacy = r#"{
+            "schema_version": 1,
+            "show_meters": true,
+            "layout": {
+                "kind": "split",
+                "axis": "columns",
+                "ratio": 0.25,
+                "first": {"kind": "pane", "id": 1, "url": null, "label": "", "fit": "fit"},
+                "second": {"kind": "pane", "id": 2, "url": null, "label": "", "fit": "fit"}
+            }
+        }"#;
+        let parsed: MultiviewerConfig = serde_json::from_str(legacy).unwrap();
+        parsed.layout.validate().unwrap();
+        assert_eq!(
+            parsed.layout,
+            MultiviewerLayout::Split {
+                axis: MultiviewerAxis::Columns,
+                first: Box::new(MultiviewerLayout::Pane {
+                    id: 1,
+                    url: None,
+                    label: String::new(),
+                    fit: MultiviewerFit::Fit,
+                }),
+                second: Box::new(MultiviewerLayout::Pane {
+                    id: 2,
+                    url: None,
+                    label: String::new(),
+                    fit: MultiviewerFit::Fit,
+                }),
+            }
+        );
     }
 
     #[test]
