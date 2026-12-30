@@ -1046,16 +1046,16 @@ impl MultiviewerApp {
                     // background; highlight it while hovered or dragged.
                     let (start, end) = match handle.axis {
                         MultiviewerAxis::Columns => {
-                            let x = handle.node_rect.left()
-                                + handle.node_rect.width() * handle.ratio;
+                            let x =
+                                handle.node_rect.left() + handle.node_rect.width() * handle.ratio;
                             (
                                 Pos2::new(x, handle.node_rect.top()),
                                 Pos2::new(x, handle.node_rect.bottom()),
                             )
                         }
                         MultiviewerAxis::Rows => {
-                            let y = handle.node_rect.top()
-                                + handle.node_rect.height() * handle.ratio;
+                            let y =
+                                handle.node_rect.top() + handle.node_rect.height() * handle.ratio;
                             (
                                 Pos2::new(handle.node_rect.left(), y),
                                 Pos2::new(handle.node_rect.right(), y),
