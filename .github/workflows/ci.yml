@@ -50,9 +50,9 @@ jobs:
             libxcb-shape0-dev \
             libxcb-xfixes0-dev
       - name: Clippy (workspace libs/tools)
-        run: cargo clippy -p suite-core -p omt-media -p pattern-generator -p monitor-bench -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server --all-targets -- -D warnings
+        run: cargo clippy -p suite-core -p omt-media -p pattern-generator -p monitor-bench -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server -p omt-multiviewer --all-targets -- -D warnings
       - name: Test
-        run: cargo test -p suite-core -p omt-media -p pattern-generator -p monitor-bench -p omt-config-manager -p omt-discovery-server -p omt-studio-monitor
+        run: cargo test -p suite-core -p omt-media -p pattern-generator -p monitor-bench -p omt-config-manager -p omt-discovery-server -p omt-studio-monitor -p omt-multiviewer
 
   build-tools:
     strategy:
@@ -80,7 +80,7 @@ jobs:
         if: runner.os == 'Linux'
         run: bash ./scripts/ci/install-linux-deps.sh tools
       - name: Build release tools
-        run: cargo build --release --target ${{ matrix.target }} -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server
+        run: cargo build --release --target ${{ matrix.target }} -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server -p omt-multiviewer
       - name: Upload tool artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -90,6 +90,7 @@ jobs:
             target/${{ matrix.target }}/release/omt-test-patterns*
             target/${{ matrix.target }}/release/omt-config-manager*
             target/${{ matrix.target }}/release/omt-discovery-server*
+            target/${{ matrix.target }}/release/omt-multiviewer*
 
   build-windows-arm64:
     runs-on: windows-latest
@@ -101,7 +102,7 @@ jobs:
           toolchain: "1.97"
           targets: aarch64-pc-windows-msvc
       - name: Build Windows Arm64 tools
-        run: cargo build --release --target aarch64-pc-windows-msvc -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server
+        run: cargo build --release --target aarch64-pc-windows-msvc -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server -p omt-multiviewer
       - name: Upload tool artifacts
         if: success()
         uses: actions/upload-artifact@v6
@@ -112,6 +113,7 @@ jobs:
             target/aarch64-pc-windows-msvc/release/omt-test-patterns*
             target/aarch64-pc-windows-msvc/release/omt-config-manager*
             target/aarch64-pc-windows-msvc/release/omt-discovery-server*
+            target/aarch64-pc-windows-msvc/release/omt-multiviewer*
 
   launcher-check:
     runs-on: windows-latest

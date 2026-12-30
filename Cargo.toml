@@ -9,6 +9,7 @@ members = [
     "apps/test-patterns",
     "apps/config-manager",
     "apps/discovery-server",
+    "apps/multiviewer",
     "apps/launcher/src-tauri",
 ]
 default-members = [
@@ -20,6 +21,7 @@ default-members = [
     "apps/test-patterns",
     "apps/config-manager",
     "apps/discovery-server",
+    "apps/multiviewer",
 ]
 
 [workspace.package]

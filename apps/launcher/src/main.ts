@@ -80,6 +80,10 @@ const TOOL_VISUALS: Record<string, ToolVisual> = {
     accent: "#c58cff",
     icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 5v2M12 17v2M5 12h2M17 12h2M7 7l1.5 1.5M15.5 15.5L17 17M7 17l1.5-1.5M15.5 8.5L17 7"/></svg>`,
   },
+  "multiviewer": {
+    accent: "#ffb454",
+    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="11" height="10" rx="1.5"/><rect x="16" y="4" width="5" height="5" rx="1"/><rect x="16" y="11" width="5" height="9" rx="1"/><rect x="3" y="16" width="11" height="4" rx="1"/></svg>`,
+  },
 };
 
 let state: LauncherState | null = null;

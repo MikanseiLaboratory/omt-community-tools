@@ -8,15 +8,17 @@
     "build": "bun run --cwd apps/launcher build",
     "build:macos": "bash scripts/build-macos.sh",
     "tauri": "bun run --cwd apps/launcher tauri",
-    "tools:build": "cargo build -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server",
+    "tools:build": "cargo build -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server -p omt-multiviewer",
     "tools:sidecars:dev": "bun scripts/prepare-dev-sidecars.js",
-    "tools:build:release": "cargo build --release -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server",
+    "tools:build:release": "cargo build --release -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server -p omt-multiviewer",
     "tools:run:studio-monitor": "cargo run -p omt-studio-monitor",
     "tools:run:studio-monitor:release": "cargo run --release -p omt-studio-monitor",
     "tools:run:test-patterns": "cargo run -p omt-test-patterns",
     "tools:run:test-patterns:release": "cargo run --release -p omt-test-patterns",
     "tools:run:config-manager": "cargo run -p omt-config-manager",
     "tools:run:discovery-server": "cargo run -p omt-discovery-server --bin omt-discovery-server",
-    "tools:run:discovery-server-gui": "cargo run -p omt-discovery-server --bin omt-discovery-server-gui"
+    "tools:run:discovery-server-gui": "cargo run -p omt-discovery-server --bin omt-discovery-server-gui",
+    "tools:run:multiviewer": "cargo run -p omt-multiviewer",
+    "tools:run:multiviewer:release": "cargo run --release -p omt-multiviewer"
   }
 }

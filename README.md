@@ -23,6 +23,7 @@ Windows `.msi` / `-setup.exe` · macOS `.dmg` · Linux `.deb` / `.AppImage`
 | Tool | Description |
 |------|-------------|
 | Studio Monitor | Discover and view OMT sources. Press `F9` to send a clean feed to a second display. |
+| Multiviewer | Arrange multiple OMT sources in an editable mosaic and keep their decoded pictures on the GPU. |
 | Test Patterns | Send SMPTE-style patterns and tone over OMT. |
 | Config Manager | View and edit the global OMT `settings.xml`. |
 | Discovery Server | GUI + CLI TCP discovery server (port 6399). |
@@ -31,8 +32,11 @@ Windows `.msi` / `-setup.exe` · macOS `.dmg` · Linux `.deb` / `.AppImage`
 
 1. Install and open **OMT Tools**.
 2. **Studio Monitor** — pick a source from the list. `F9` opens a clean feed (video only) on another display; configure the display, cursor, and overlays in **Preferences → Clean feed output**.
-3. **Test Patterns** — choose a pattern and press **Start** to publish a test source.
-4. **Config Manager / Discovery Server** — open them from the launcher.
+3. **Multiviewer** — add discovered sources or an `omt://` URL, then drag sources onto panes or use **Assign**. Drag dividers to resize, use **Split ↔ / ↕** and **Remove pane** to edit the mosaic, and drop a source near a pane edge to split there. `F11` toggles fullscreen and `Esc` leaves fullscreen or a focused pane.
+4. **Test Patterns** — choose a pattern and press **Start** to publish a test source.
+5. **Config Manager / Discovery Server** — open them from the launcher.
+
+Multiviewer requests the source's reduced-bandwidth Preview stream by default. Decoded video textures stay on the renderer's wgpu device and are sampled directly by the panes; the CPU is used for layout, labels and audio peak meters, not for copying video pixels. Audio is metered only and is not played.
 
 ## Core technology
 

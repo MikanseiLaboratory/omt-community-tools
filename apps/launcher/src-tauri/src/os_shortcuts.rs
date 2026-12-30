@@ -324,6 +324,7 @@ fn linux_desktop_entry(tool: ToolId, exec: &str) -> String {
         ToolId::TestPatterns => "Pick a pattern and send video + tone over OMT",
         ToolId::ConfigManager => "View and edit the global OMT settings.xml",
         ToolId::DiscoveryServer => "Run an OMT discovery server for networks that block multicast",
+        ToolId::Multiviewer => "Arrange multiple OMT sources in an editable GPU-resident mosaic",
     };
     format!(
         "\

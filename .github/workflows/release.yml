@@ -52,7 +52,7 @@ jobs:
         run: bash ./scripts/ci/install-linux-deps.sh
 
       - name: Build sidecar tools
-        run: cargo build --release --target ${{ matrix.rust_target }} -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server
+        run: cargo build --release --target ${{ matrix.rust_target }} -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server -p omt-multiviewer
 
       - name: Prepare sidecars (Windows)
         if: runner.os == 'Windows'

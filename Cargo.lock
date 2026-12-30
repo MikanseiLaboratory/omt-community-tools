@@ -6174,6 +6174,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "omt-multiviewer"
+version = "0.2.3"
+dependencies = [
+ "anyhow",
+ "clap",
+ "eframe",
+ "egui",
+ "omt-media",
+ "openmediatransport",
+ "parking_lot",
+ "serde_json",
+ "suite-core",
+]
+
+[[package]]
 name = "omt-studio-monitor"
 version = "0.2.3"
 dependencies = [

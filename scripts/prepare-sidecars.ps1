@@ -34,3 +34,4 @@ Copy-One omt-test-patterns
 Copy-One omt-config-manager
 Copy-One omt-discovery-server-gui
 Copy-One omt-discovery-server
+Copy-One omt-multiviewer

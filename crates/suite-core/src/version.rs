@@ -17,6 +17,8 @@ pub enum ToolId {
     ConfigManager,
     /// Discovery Server GUI.
     DiscoveryServer,
+    /// Editable GPU-resident multiviewer.
+    Multiviewer,
 }
 
 impl ToolId {
@@ -27,6 +29,7 @@ impl ToolId {
             Self::TestPatterns => "omt-test-patterns",
             Self::ConfigManager => "omt-config-manager",
             Self::DiscoveryServer => "omt-discovery-server-gui",
+            Self::Multiviewer => "omt-multiviewer",
         }
     }
 
@@ -37,6 +40,7 @@ impl ToolId {
             Self::TestPatterns => "tool.test_patterns",
             Self::ConfigManager => "tool.config_manager",
             Self::DiscoveryServer => "tool.discovery_server",
+            Self::Multiviewer => "tool.multiviewer",
         }
     }
 
@@ -47,6 +51,7 @@ impl ToolId {
             Self::TestPatterns => "tool.test_patterns.desc",
             Self::ConfigManager => "tool.config_manager.desc",
             Self::DiscoveryServer => "tool.discovery_server.desc",
+            Self::Multiviewer => "tool.multiviewer.desc",
         }
     }
 
@@ -57,6 +62,7 @@ impl ToolId {
             Self::TestPatterns,
             Self::ConfigManager,
             Self::DiscoveryServer,
+            Self::Multiviewer,
         ]
     }
 
@@ -67,6 +73,7 @@ impl ToolId {
             Self::TestPatterns => "Test Patterns",
             Self::ConfigManager => "Config Manager",
             Self::DiscoveryServer => "Discovery Server",
+            Self::Multiviewer => "Multiviewer",
         }
     }
 
@@ -77,6 +84,7 @@ impl ToolId {
             Self::TestPatterns => "OMT Test Patterns",
             Self::ConfigManager => "OMT Config Manager",
             Self::DiscoveryServer => "OMT Discovery Server",
+            Self::Multiviewer => "OMT Multiviewer",
         }
     }
 
@@ -87,6 +95,7 @@ impl ToolId {
             Self::TestPatterns => "test-patterns",
             Self::ConfigManager => "config-manager",
             Self::DiscoveryServer => "discovery-server",
+            Self::Multiviewer => "multiviewer",
         }
     }
 }
@@ -145,6 +154,12 @@ pub fn suite_manifest() -> SuiteManifest {
                 binary: ToolId::DiscoveryServer.binary_name().to_string(),
                 enabled: true,
             },
+            ToolInfo {
+                id: ToolId::Multiviewer,
+                version: SUITE_VERSION.to_string(),
+                binary: ToolId::Multiviewer.binary_name().to_string(),
+                enabled: true,
+            },
         ],
     }
 }
@@ -176,6 +191,11 @@ mod tests {
             m.tools
                 .iter()
                 .any(|t| t.id == ToolId::DiscoveryServer && t.enabled)
+        );
+        assert!(
+            m.tools
+                .iter()
+                .any(|t| t.id == ToolId::Multiviewer && t.enabled)
         );
     }
 

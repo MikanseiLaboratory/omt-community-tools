@@ -22,6 +22,207 @@ pub enum ConfigError {
     /// JSON serialize/deserialize failure.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// A configuration file is structurally valid JSON but violates its schema.
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// Current schema version for `multiviewer.json`.
+pub const MULTIVIEWER_SCHEMA_VERSION: u32 = 1;
+
+/// Direction of a split in the multiviewer layout tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MultiviewerAxis {
+    /// The two children are side by side (a vertical divider).
+    Columns,
+    /// The two children are stacked (a horizontal divider).
+    Rows,
+}
+
+/// How a source picture is fitted into its pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MultiviewerFit {
+    /// Preserve the whole picture and letterbox/pillarbox as needed.
+    #[default]
+    Fit,
+    /// Preserve the aspect ratio and crop the overflowing edges.
+    Fill,
+}
+
+/// One visible pane in a multiviewer layout.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MultiviewerPane {
+    /// Stable identifier used by selection, undo and rendering.
+    pub id: u64,
+    /// Assigned `omt://` source URL, if any.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Operator-facing label.
+    #[serde(default)]
+    pub label: String,
+    /// Picture fitting mode.
+    #[serde(default)]
+    pub fit: MultiviewerFit,
+}
+
+impl MultiviewerPane {
+    /// An empty pane with the given stable id.
+    pub fn empty(id: u64) -> Self {
+        Self {
+            id,
+            url: None,
+            label: String::new(),
+            fit: MultiviewerFit::Fit,
+        }
+    }
+}
+
+/// A guillotine split tree. Leaves are panes and always tile the canvas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum MultiviewerLayout {
+    /// A single source pane.
+    Pane {
+        /// Stable pane identifier.
+        id: u64,
+        /// Assigned source URL.
+        #[serde(default)]
+        url: Option<String>,
+        /// Operator-facing label.
+        #[serde(default)]
+        label: String,
+        /// Picture fitting mode.
+        #[serde(default)]
+        fit: MultiviewerFit,
+    },
+    /// Two child layouts sharing an axis.
+    Split {
+        /// Split direction.
+        axis: MultiviewerAxis,
+        /// Fraction of the node's extent given to `first`.
+        ratio: f32,
+        /// First (left or top) child.
+        first: Box<MultiviewerLayout>,
+        /// Second (right or bottom) child.
+        second: Box<MultiviewerLayout>,
+    },
+}
+
+impl MultiviewerLayout {
+    /// Build the default 2×2 empty layout.
+    pub fn default_grid() -> Self {
+        let top = Self::Split {
+            axis: MultiviewerAxis::Columns,
+            ratio: 0.5,
+            first: Box::new(Self::pane(1)),
+            second: Box::new(Self::pane(2)),
+        };
+        let bottom = Self::Split {
+            axis: MultiviewerAxis::Columns,
+            ratio: 0.5,
+            first: Box::new(Self::pane(3)),
+            second: Box::new(Self::pane(4)),
+        };
+        Self::Split {
+            axis: MultiviewerAxis::Rows,
+            ratio: 0.5,
+            first: Box::new(top),
+            second: Box::new(bottom),
+        }
+    }
+
+    fn pane(id: u64) -> Self {
+        Self::Pane {
+            id,
+            url: None,
+            label: String::new(),
+            fit: MultiviewerFit::Fit,
+        }
+    }
+
+    /// Validate structural invariants that rendering and persistence rely on.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut ids = std::collections::BTreeSet::new();
+        let mut urls = std::collections::BTreeSet::new();
+        let mut panes = 0_usize;
+        self.validate_node(&mut ids, &mut urls, &mut panes)?;
+        if panes == 0 {
+            return Err("layout contains no panes".into());
+        }
+        if panes > 64 {
+            return Err(format!("layout has {panes} panes; the limit is 64"));
+        }
+        if urls.len() > 32 {
+            return Err(format!(
+                "layout references {} unique sources; the limit is 32",
+                urls.len()
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_node(
+        &self,
+        ids: &mut std::collections::BTreeSet<u64>,
+        urls: &mut std::collections::BTreeSet<String>,
+        panes: &mut usize,
+    ) -> Result<(), String> {
+        match self {
+            Self::Pane { id, url, label, .. } => {
+                *panes += 1;
+                if *id == 0 || !ids.insert(*id) {
+                    return Err(format!("pane id {id} is invalid or duplicated"));
+                }
+                if label.chars().count() > 256 {
+                    return Err(format!("pane {id} label is longer than 256 characters"));
+                }
+                if let Some(url) = url {
+                    let url = url.trim();
+                    if url.is_empty() || !url.starts_with("omt://") {
+                        return Err(format!("pane {id} has an invalid OMT URL"));
+                    }
+                    urls.insert(url.to_string());
+                }
+            }
+            Self::Split {
+                ratio,
+                first,
+                second,
+                ..
+            } => {
+                if !ratio.is_finite() || !(0.01..=0.99).contains(ratio) {
+                    return Err(format!("split ratio {ratio} is outside 0.01..=0.99"));
+                }
+                first.validate_node(ids, urls, panes)?;
+                second.validate_node(ids, urls, panes)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Multiviewer layout and display preferences (`multiviewer.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MultiviewerConfig {
+    /// Schema version.
+    pub schema_version: u32,
+    /// Root of the split tree.
+    pub layout: MultiviewerLayout,
+    /// Show audio peak meters on panes.
+    pub show_meters: bool,
+}
+
+impl Default for MultiviewerConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: MULTIVIEWER_SCHEMA_VERSION,
+            layout: MultiviewerLayout::default_grid(),
+            show_meters: true,
+        }
+    }
 }
 
 /// Shared suite preferences (language / theme).
@@ -428,6 +629,42 @@ pub fn save_discovery_server_config(cfg: &DiscoveryServerConfig) -> Result<(), C
     save_json_file(&app_config_path("discovery-server")?, cfg)
 }
 
+/// Load Multiviewer preferences.
+pub fn load_multiviewer_config() -> Result<MultiviewerConfig, ConfigError> {
+    let cfg: MultiviewerConfig = load_json_file(&app_config_path("multiviewer")?)?;
+    if cfg.schema_version != MULTIVIEWER_SCHEMA_VERSION {
+        return Err(ConfigError::Invalid(format!(
+            "multiviewer.json schema {} is not supported (expected {})",
+            cfg.schema_version, MULTIVIEWER_SCHEMA_VERSION
+        )));
+    }
+    cfg.layout.validate().map_err(ConfigError::Invalid)?;
+    Ok(cfg)
+}
+
+/// Persist Multiviewer preferences without leaving a partial file on failure.
+pub fn save_multiviewer_config(cfg: &MultiviewerConfig) -> Result<(), ConfigError> {
+    if cfg.schema_version != MULTIVIEWER_SCHEMA_VERSION {
+        return Err(ConfigError::Invalid(format!(
+            "refusing to write unsupported multiviewer schema {}",
+            cfg.schema_version
+        )));
+    }
+    cfg.layout.validate().map_err(ConfigError::Invalid)?;
+    let path = app_config_path("multiviewer")?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(cfg)?;
+    let temporary = path.with_extension("json.tmp");
+    fs::write(&temporary, json)?;
+    if path.exists() {
+        fs::remove_file(&path)?;
+    }
+    fs::rename(&temporary, &path)?;
+    Ok(())
+}
+
 fn load_json_file<T: DeserializeOwned + Default>(path: &Path) -> Result<T, ConfigError> {
     if !path.exists() {
         return Ok(T::default());
@@ -652,5 +889,65 @@ mod tests {
         .sanitized();
         assert_eq!(parsed.bind, "::");
         assert_eq!(parsed.port, 6399);
+    }
+
+    #[test]
+    fn multiviewer_default_roundtrips_and_validates() {
+        let cfg = MultiviewerConfig::default();
+        cfg.layout.validate().unwrap();
+        let json = serde_json::to_string(&cfg).unwrap();
+        let parsed: MultiviewerConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, cfg);
+        assert_eq!(parsed.schema_version, MULTIVIEWER_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn multiviewer_rejects_duplicate_ids_and_bad_ratios() {
+        let duplicate = MultiviewerLayout::Split {
+            axis: MultiviewerAxis::Columns,
+            ratio: 0.5,
+            first: Box::new(MultiviewerLayout::Pane {
+                id: 1,
+                url: None,
+                label: String::new(),
+                fit: MultiviewerFit::Fit,
+            }),
+            second: Box::new(MultiviewerLayout::Pane {
+                id: 1,
+                url: None,
+                label: String::new(),
+                fit: MultiviewerFit::Fit,
+            }),
+        };
+        assert!(duplicate.validate().is_err());
+
+        let bad_ratio = MultiviewerLayout::Split {
+            axis: MultiviewerAxis::Rows,
+            ratio: 1.5,
+            first: Box::new(MultiviewerLayout::Pane {
+                id: 1,
+                url: None,
+                label: String::new(),
+                fit: MultiviewerFit::Fit,
+            }),
+            second: Box::new(MultiviewerLayout::Pane {
+                id: 2,
+                url: None,
+                label: String::new(),
+                fit: MultiviewerFit::Fit,
+            }),
+        };
+        assert!(bad_ratio.validate().is_err());
+    }
+
+    #[test]
+    fn multiviewer_rejects_non_omt_urls() {
+        let bad = MultiviewerLayout::Pane {
+            id: 1,
+            url: Some("https://example.com/stream".into()),
+            label: String::new(),
+            fit: MultiviewerFit::Fit,
+        };
+        assert!(bad.validate().is_err());
     }
 }
