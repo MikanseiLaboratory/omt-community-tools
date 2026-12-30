@@ -128,20 +128,22 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::English, "update.available.title") => "Update available",
         (Language::Japanese, "update.available.title") => "更新があります",
         (Language::English, "update.available.body") => {
-            "Version {version} is available. The app will restart after installation."
+            "Version {version} is ready to download. OMT Tools will restart when installation finishes."
         }
         (Language::Japanese, "update.available.body") => {
-            "バージョン {version} が利用できます。インストール後にアプリが再起動します。"
+            "バージョン {version} をダウンロードできます。インストール完了後に OMT Tools が自動で再起動します。"
         }
-        (Language::English, "update.install") => "Update",
-        (Language::Japanese, "update.install") => "更新する",
-        (Language::English, "update.later") => "Later",
-        (Language::Japanese, "update.later") => "後で",
+        (Language::English, "update.install") => "Install and restart",
+        (Language::Japanese, "update.install") => "インストールして再起動",
+        (Language::English, "update.later") => "Not now",
+        (Language::Japanese, "update.later") => "今はしない",
         (Language::English, "update.none") => "You're up to date.",
-        (Language::Japanese, "update.none") => "最新です。",
-        (Language::English, "update.installing") => "Downloading and installing update…",
+        (Language::Japanese, "update.none") => "最新バージョンです。",
+        (Language::English, "update.installing") => {
+            "Downloading and installing… OMT Tools will restart automatically."
+        }
         (Language::Japanese, "update.installing") => {
-            "更新をダウンロードしてインストールしています…"
+            "更新をダウンロードしてインストールしています… 完了すると自動で再起動します。"
         }
         (Language::English, "update.failed") => "Could not check for updates.",
         (Language::Japanese, "update.failed") => "更新の確認に失敗しました。",
@@ -210,18 +212,18 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::English, "monitor.audio_unavailable") => "No audio output",
         (Language::Japanese, "monitor.audio_unavailable") => "音声出力なし",
         (Language::English, "monitor.audio_unavailable_hint") => {
-            "Video continues. Choose another output device in Settings."
+            "Video continues playing. Choose another output device above."
         }
         (Language::Japanese, "monitor.audio_unavailable_hint") => {
-            "映像は再生を続けます。設定から別の出力デバイスを選んでください。"
+            "映像の再生は続きます。上から別の出力先を選んでください。"
         }
         (Language::English, "monitor.playout_immediate") => "Present on arrival",
         (Language::Japanese, "monitor.playout_immediate") => "受信したまま出す",
         (Language::English, "monitor.playout_immediate_info") => {
-            "Video and audio are presented as they arrive, without timestamp sync."
+            "Skips the delay buffers below and outputs video and audio as they arrive, without timestamp sync."
         }
         (Language::Japanese, "monitor.playout_immediate_info") => {
-            "届いた映像と音声を、タイムスタンプでは揃えずにそのまま出します。"
+            "下の遅延バッファを使わず、届いた映像と音声をタイムスタンプ同期なしで出力します。"
         }
         (Language::English, "monitor.av_buffer") => "A/V buffer",
         (Language::Japanese, "monitor.av_buffer") => "A/Vバッファ",
@@ -232,10 +234,10 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::English, "monitor.buffer_link") => "Link video & audio",
         (Language::Japanese, "monitor.buffer_link") => "映像と音声をリンク",
         (Language::English, "monitor.buffer_unlink_info") => {
-            "When unchecked, buffers run independently and A/V will not stay in sync."
+            "When off, video and audio delays are set separately and may not stay in sync."
         }
         (Language::Japanese, "monitor.buffer_unlink_info") => {
-            "チェックを外すとバッファが独立動作になり、映像と音声が同期されなくなります。"
+            "オフにすると映像と音声の遅延を別々に設定でき、映像と音声の同期は自動調整されなくなります。"
         }
         (Language::English, "monitor.buffer_ms") => "Milliseconds",
         (Language::Japanese, "monitor.buffer_ms") => "ミリ秒",
@@ -264,10 +266,10 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::English, "monitor.decode_gpu") => "WGPU",
         (Language::Japanese, "monitor.decode_gpu") => "WGPU",
         (Language::English, "monitor.decode_gpu_unavailable") => {
-            "eframe wgpu renderer unavailable — CPU decode is used"
+            "WGPU decode is unavailable on this system. Using CPU decode instead."
         }
         (Language::Japanese, "monitor.decode_gpu_unavailable") => {
-            "eframe の wgpu レンダラが無いため CPU デコードを使います"
+            "この環境では WGPU デコードを利用できません。代わりに CPU デコードを使用します。"
         }
         (Language::English, "monitor.safe_area") => "Safe areas",
         (Language::Japanese, "monitor.safe_area") => "セーフエリア",
@@ -324,16 +326,16 @@ pub fn t(lang: Language, key: &str) -> &'static str {
             "クリーンフィードを使うには、セカンドディスプレイを拡張表示で接続してください。"
         }
         (Language::English, "monitor.output_same_display") => {
-            "Choose a display other than the one running Studio Monitor."
+            "Clean feed cannot use the display running Studio Monitor. Move this window or choose another display."
         }
         (Language::Japanese, "monitor.output_same_display") => {
-            "Studio Monitor を表示しているディスプレイ以外を選んでください。"
+            "Studio Monitor を表示しているディスプレイには出力できません。このウィンドウを移動するか、別のディスプレイを選んでください。"
         }
         (Language::English, "monitor.output_missing_display") => {
-            "The clean feed display is no longer connected."
+            "Clean feed stopped because its display was disconnected. Reconnect it or choose another display."
         }
         (Language::Japanese, "monitor.output_missing_display") => {
-            "クリーンフィードの出力先ディスプレイが見つかりません。"
+            "出力先のディスプレイが切断されたため、クリーンフィードを停止しました。再接続するか、別のディスプレイを選んでください。"
         }
         (Language::English, "monitor.output_operator_unknown") => {
             "This platform does not report which display runs Studio Monitor. Choose a clean feed display manually."
@@ -348,10 +350,10 @@ pub fn t(lang: Language, key: &str) -> &'static str {
             "操作画面はこのディスプレイのまま、選択したディスプレイにクリーンフィードを枠なし全画面で表示します。"
         }
         (Language::English, "monitor.output_clean_hint") => {
-            "The clean feed is picture-only by default. Turn on only what the operator needs to see."
+            "All overlays are off by default so the clean feed stays picture-only."
         }
         (Language::Japanese, "monitor.output_clean_hint") => {
-            "クリーンフィードは既定では映像のみです。演者に見せたいものだけオンにしてください。"
+            "既定ではすべてのオーバーレイがオフで、映像のみを出力します。"
         }
         (Language::English, "monitor.output_overlays") => "Clean feed overlays",
         (Language::Japanese, "monitor.output_overlays") => "クリーンフィードのオーバーレイ",
@@ -362,10 +364,10 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::English, "monitor.output_always_on_top") => "Always on top",
         (Language::Japanese, "monitor.output_always_on_top") => "常に最前面",
         (Language::English, "monitor.output_window_hint") => {
-            "Show the mouse pointer on the clean feed and keep the window above other apps."
+            "Click the clean feed or press Esc or F9 to stop output."
         }
         (Language::Japanese, "monitor.output_window_hint") => {
-            "クリーンフィード上にマウスカーソルを表示し、他のウィンドウより前面に保ちます。"
+            "クリーンフィードをクリックするか、Esc または F9 を押すと出力を停止できます。"
         }
         (Language::English, "monitor.output_tally") => "Tally border",
         (Language::Japanese, "monitor.output_tally") => "タリー枠",
@@ -399,23 +401,23 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         }
 
         // Patterns
-        (Language::English, "patterns.start") => "Start",
-        (Language::Japanese, "patterns.start") => "開始",
-        (Language::English, "patterns.stop") => "Stop",
-        (Language::Japanese, "patterns.stop") => "停止",
+        (Language::English, "patterns.start") => "Start sending",
+        (Language::Japanese, "patterns.start") => "送出を開始",
+        (Language::English, "patterns.stop") => "Stop sending",
+        (Language::Japanese, "patterns.stop") => "送出を停止",
         (Language::English, "patterns.name") => "Source name",
         (Language::Japanese, "patterns.name") => "ソース名",
         (Language::English, "patterns.restart_required") => {
             "Stop sending to change the source name, resolution, or framerate."
         }
         (Language::Japanese, "patterns.restart_required") => {
-            "ソース名・解像度・フレームレートを変更するには送出を停止してください"
+            "ソース名・解像度・フレームレートを変更するには送出を停止してください。"
         }
         (Language::English, "patterns.name_in_use") => {
-            "Another live source on this machine is already using this name. Stop it or choose a unique name."
+            "Could not start sending: another source on this machine already uses this name. Stop it or enter a different name."
         }
         (Language::Japanese, "patterns.name_in_use") => {
-            "このマシンで同名のソースが既に動作しています。停止するか別の名前にしてください。"
+            "送出を開始できませんでした。このマシンで同名のソースがすでに動作しています。別のソースを停止するか、ソース名を変更してください。"
         }
         (Language::English, "patterns.pattern") => "Pattern",
         (Language::Japanese, "patterns.pattern") => "パターン",
@@ -451,10 +453,10 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::Japanese, "patterns.settings") => "設定",
         (Language::English, "patterns.image") => "Custom images",
         (Language::Japanese, "patterns.image") => "カスタム画像",
-        (Language::English, "patterns.image_add") => "Add image",
-        (Language::Japanese, "patterns.image_add") => "画像を追加",
-        (Language::English, "patterns.image_remove") => "Remove",
-        (Language::Japanese, "patterns.image_remove") => "削除",
+        (Language::English, "patterns.image_add") => "Add image…",
+        (Language::Japanese, "patterns.image_add") => "画像を追加…",
+        (Language::English, "patterns.image_remove") => "Remove from list",
+        (Language::Japanese, "patterns.image_remove") => "一覧から外す",
         (Language::English, "patterns.image_reveal") => {
             #[cfg(target_os = "windows")]
             {
@@ -485,10 +487,10 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         }
         (Language::English, "patterns.sending") => "Sending",
         (Language::Japanese, "patterns.sending") => "送出中",
-        (Language::English, "patterns.idle") => "Idle",
+        (Language::English, "patterns.idle") => "Stopped",
         (Language::Japanese, "patterns.idle") => "停止中",
-        (Language::English, "patterns.output") => "Output",
-        (Language::Japanese, "patterns.output") => "出力中",
+        (Language::English, "patterns.output") => "Output preview",
+        (Language::Japanese, "patterns.output") => "出力プレビュー",
         (Language::English, "patterns.stats") => "Statistics",
         (Language::Japanese, "patterns.stats") => "統計",
         (Language::English, "patterns.clients") => "Clients",
@@ -524,21 +526,21 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::English, "config.clear_discovery") => "Clear field (use DNS-SD)",
         (Language::Japanese, "config.clear_discovery") => "空欄にする（DNS-SD）",
         (Language::English, "config.dns_sd_cleared") => {
-            "Cleared. Click Save to write an empty DiscoveryServer (DNS-SD)."
+            "Discovery Server cleared. Click Save to apply DNS-SD."
         }
         (Language::Japanese, "config.dns_sd_cleared") => {
-            "空欄にしました。保存すると DNS-SD になります。"
+            "Discovery Server を空欄にしました。「保存」を押すと DNS-SD が適用されます。"
         }
         (Language::English, "config.dns_sd_already") => {
-            "Already empty — DNS-SD is already selected. Click Save if the file still has a URL."
+            "Discovery Server is already empty (DNS-SD). Click Save if settings.xml still has a server URL."
         }
         (Language::Japanese, "config.dns_sd_already") => {
-            "すでに空欄です（DNS-SD）。ファイル側に URL が残っている場合は保存してください。"
+            "Discovery Server はすでに空欄です（DNS-SD）。settings.xml に URL が残っている場合は「保存」を押してください。"
         }
         (Language::English, "config.mode_dns_sd") => "Mode: DNS-SD",
-        (Language::Japanese, "config.mode_dns_sd") => "現在: DNS-SD",
+        (Language::Japanese, "config.mode_dns_sd") => "モード: DNS-SD",
         (Language::English, "config.mode_unicast") => "Mode: unicast Discovery Server",
-        (Language::Japanese, "config.mode_unicast") => "現在: 指定サーバー",
+        (Language::Japanese, "config.mode_unicast") => "モード: 指定サーバー",
         (Language::English, "config.ph_discovery") => "omt://192.168.0.10:6399",
         (Language::Japanese, "config.ph_discovery") => "omt://192.168.0.10:6399",
         (Language::English, "config.port_range") => "Port range",
@@ -559,8 +561,8 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::Japanese, "config.ph_port_start") => "6400",
         (Language::English, "config.ph_port_end") => "6600",
         (Language::Japanese, "config.ph_port_end") => "6600",
-        (Language::English, "config.extra") => "All keys",
-        (Language::Japanese, "config.extra") => "すべてのキー",
+        (Language::English, "config.extra") => "Extra keys",
+        (Language::Japanese, "config.extra") => "追加キー",
         (Language::English, "config.extra_hint") => {
             "Extra XML tags. Key is the element name, value is the text inside."
         }
@@ -569,7 +571,7 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         }
         (Language::English, "config.add") => "Add",
         (Language::Japanese, "config.add") => "追加",
-        (Language::English, "config.delete") => "Delete",
+        (Language::English, "config.delete") => "Remove",
         (Language::Japanese, "config.delete") => "削除",
         (Language::English, "config.key") => "Key",
         (Language::Japanese, "config.key") => "キー",
@@ -587,20 +589,20 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::Japanese, "config.xml_preview_hint") => {
             "保存すると書き込まれる内容のリアルタイム表示（読み取り専用）"
         }
-        (Language::English, "config.saved") => "Saved",
-        (Language::Japanese, "config.saved") => "保存しました",
-        (Language::English, "config.reloaded") => "Reloaded",
-        (Language::Japanese, "config.reloaded") => "再読込しました",
+        (Language::English, "config.saved") => "Saved to settings.xml.",
+        (Language::Japanese, "config.saved") => "settings.xml に保存しました。",
+        (Language::English, "config.reloaded") => "Reloaded from settings.xml.",
+        (Language::Japanese, "config.reloaded") => "settings.xml から再読込しました。",
 
         // Discovery Server GUI
         (Language::English, "discovery.bind") => "Bind address",
         (Language::Japanese, "discovery.bind") => "バインドアドレス",
         (Language::English, "discovery.port") => "Port",
         (Language::Japanese, "discovery.port") => "ポート",
-        (Language::English, "discovery.start") => "Start",
-        (Language::Japanese, "discovery.start") => "開始",
-        (Language::English, "discovery.stop") => "Stop",
-        (Language::Japanese, "discovery.stop") => "停止",
+        (Language::English, "discovery.start") => "Start server",
+        (Language::Japanese, "discovery.start") => "サーバーを開始",
+        (Language::English, "discovery.stop") => "Stop server",
+        (Language::Japanese, "discovery.stop") => "サーバーを停止",
         (Language::English, "discovery.running") => "Running",
         (Language::Japanese, "discovery.running") => "稼働中",
         (Language::English, "discovery.stopped") => "Stopped",
@@ -609,17 +611,17 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::Japanese, "discovery.peers") => "クライアント",
         (Language::English, "discovery.sources") => "Registered sources",
         (Language::Japanese, "discovery.sources") => "登録ソース",
-        (Language::English, "discovery.none") => "None",
-        (Language::Japanese, "discovery.none") => "なし",
+        (Language::English, "discovery.none") => "No sources registered",
+        (Language::Japanese, "discovery.none") => "登録されたソースはありません",
         (Language::English, "discovery.log") => "Event log",
         (Language::Japanese, "discovery.log") => "イベントログ",
         (Language::English, "discovery.clear_log") => "Clear",
         (Language::Japanese, "discovery.clear_log") => "クリア",
         (Language::English, "discovery.bind_hint") => {
-            "Click a NIC below, or type :: / 0.0.0.0 / an address"
+            "Select an interface below or enter an IP address. Stop the server to change bind settings."
         }
         (Language::Japanese, "discovery.bind_hint") => {
-            "下の NIC をクリックするか、:: / 0.0.0.0 / アドレスを入力"
+            "下のインターフェイスを選ぶか、IPアドレスを入力してください。変更するにはサーバーを停止します。"
         }
         (Language::English, "discovery.nic") => "Network interface",
         (Language::Japanese, "discovery.nic") => "ネットワークインターフェイス",
