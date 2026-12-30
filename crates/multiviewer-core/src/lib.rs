@@ -10,6 +10,12 @@ use suite_core::{MultiviewerAxis, MultiviewerFit, MultiviewerLayout, Multiviewer
 /// Width / height of every pane. Tiles are fixed at 16:9.
 pub const TILE_ASPECT: f32 = 16.0 / 9.0;
 
+/// Tolerance in points when matching tile rectangles during layout edits.
+const RECT_EPS: f32 = 0.05;
+
+/// A tile rectangle paired with its pane content.
+type TileItem = (Rect, MultiviewerPane);
+
 /// A pane positioned on the current canvas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneGeometry {
@@ -285,6 +291,185 @@ pub fn remove_pane(root: &MultiviewerLayout, target: u64) -> Option<MultiviewerL
             }
         }
     }
+}
+
+/// Merge four equal tiles that form a 2×2 block into one tile.
+///
+/// The top-left tile keeps its id, source, label and fit. The other three
+/// tiles are removed. Surrounding tiles keep their positions and sizes.
+/// Returns the new layout and the kept tile id.
+pub fn merge_quad(root: &MultiviewerLayout, ids: &[u64]) -> Option<(MultiviewerLayout, u64)> {
+    if ids.len() != 4 {
+        return None;
+    }
+    let mut selected_ids = ids.to_vec();
+    selected_ids.sort_unstable();
+    selected_ids.dedup();
+    if selected_ids.len() != 4 {
+        return None;
+    }
+    let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0));
+    let geometries = geometry(root, canvas);
+    let mut selected_rects = Vec::with_capacity(4);
+    for id in &selected_ids {
+        selected_rects.push(geometries.iter().find(|pane| pane.id == *id)?.rect);
+    }
+    let first = selected_rects[0];
+    let width = first.width();
+    let height = first.height();
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let eps_x = (width * 1e-3).max(RECT_EPS);
+    let eps_y = (height * 1e-3).max(RECT_EPS);
+    let x0 = selected_rects
+        .iter()
+        .map(|rect| rect.left())
+        .fold(f32::INFINITY, f32::min);
+    let y0 = selected_rects
+        .iter()
+        .map(|rect| rect.top())
+        .fold(f32::INFINITY, f32::min);
+    let mut occupied = [false; 4];
+    let mut kept_id = None;
+    for (rect, id) in selected_rects.iter().zip(&selected_ids) {
+        if (rect.width() - width).abs() > eps_x || (rect.height() - height).abs() > eps_y {
+            return None;
+        }
+        let column = if (rect.left() - x0).abs() <= eps_x {
+            0
+        } else if (rect.left() - (x0 + width)).abs() <= eps_x {
+            1
+        } else {
+            return None;
+        };
+        let row = if (rect.top() - y0).abs() <= eps_y {
+            0
+        } else if (rect.top() - (y0 + height)).abs() <= eps_y {
+            1
+        } else {
+            return None;
+        };
+        let index = row * 2 + column;
+        if occupied[index] {
+            return None;
+        }
+        occupied[index] = true;
+        if row == 0 && column == 0 {
+            kept_id = Some(*id);
+        }
+    }
+    if !occupied.iter().all(|value| *value) {
+        return None;
+    }
+    let kept_id = kept_id?;
+    let kept_pane = pane_snapshot(root, kept_id)?;
+    let merged_rect = Rect::from_min_max(
+        Pos2::new(x0, y0),
+        Pos2::new(x0 + width * 2.0, y0 + height * 2.0),
+    );
+    let mut items = Vec::new();
+    for geometry in &geometries {
+        if selected_ids.contains(&geometry.id) {
+            continue;
+        }
+        let pane = pane_snapshot(root, geometry.id)?;
+        items.push((geometry.rect, pane));
+    }
+    items.push((merged_rect, kept_pane));
+    let tree = build_tree(&items)?;
+    tree.validate().ok()?;
+    Some((tree, kept_id))
+}
+
+fn build_tree(items: &[TileItem]) -> Option<MultiviewerLayout> {
+    if items.is_empty() {
+        return None;
+    }
+    if items.len() == 1 {
+        let (_, pane) = &items[0];
+        return Some(MultiviewerLayout::Pane {
+            id: pane.id,
+            url: pane.url.clone(),
+            label: pane.label.clone(),
+            fit: pane.fit,
+        });
+    }
+    let mut ys: Vec<f32> = items
+        .iter()
+        .flat_map(|(rect, _)| [rect.top(), rect.bottom()])
+        .collect();
+    ys.sort_by(f32::total_cmp);
+    ys.dedup_by(|a, b| (*a - *b).abs() <= RECT_EPS);
+    for y in ys {
+        if let Some((top, bottom)) = split_horizontal(items, y)
+            && let Some(first) = build_tree(&top)
+            && let Some(second) = build_tree(&bottom)
+        {
+            return Some(MultiviewerLayout::Split {
+                axis: MultiviewerAxis::Rows,
+                first: Box::new(first),
+                second: Box::new(second),
+            });
+        }
+    }
+    let mut xs: Vec<f32> = items
+        .iter()
+        .flat_map(|(rect, _)| [rect.left(), rect.right()])
+        .collect();
+    xs.sort_by(f32::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() <= RECT_EPS);
+    for x in xs {
+        if let Some((left, right)) = split_vertical(items, x)
+            && let Some(first) = build_tree(&left)
+            && let Some(second) = build_tree(&right)
+        {
+            return Some(MultiviewerLayout::Split {
+                axis: MultiviewerAxis::Columns,
+                first: Box::new(first),
+                second: Box::new(second),
+            });
+        }
+    }
+    None
+}
+
+fn split_vertical(items: &[TileItem], x: f32) -> Option<(Vec<TileItem>, Vec<TileItem>)> {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for item in items {
+        let rect = item.0;
+        if rect.left() < x - RECT_EPS && rect.right() > x + RECT_EPS {
+            return None;
+        }
+        if rect.right() <= x + RECT_EPS {
+            left.push(item.clone());
+        } else if rect.left() >= x - RECT_EPS {
+            right.push(item.clone());
+        } else {
+            return None;
+        }
+    }
+    (!left.is_empty() && !right.is_empty()).then_some((left, right))
+}
+
+fn split_horizontal(items: &[TileItem], y: f32) -> Option<(Vec<TileItem>, Vec<TileItem>)> {
+    let mut top = Vec::new();
+    let mut bottom = Vec::new();
+    for item in items {
+        let rect = item.0;
+        if rect.top() < y - RECT_EPS && rect.bottom() > y + RECT_EPS {
+            return None;
+        }
+        if rect.bottom() <= y + RECT_EPS {
+            top.push(item.clone());
+        } else if rect.top() >= y - RECT_EPS {
+            bottom.push(item.clone());
+        } else {
+            return None;
+        }
+    }
+    (!top.is_empty() && !bottom.is_empty()).then_some((top, bottom))
 }
 
 /// Swap the content of two panes, including their stable ids.
@@ -723,6 +908,126 @@ mod tests {
         };
         assert_eq!(next_pane_ids::<1>(&max), Some([u64::MAX]));
         assert_eq!(next_pane_ids::<2>(&max), None);
+    }
+
+    #[test]
+    fn merge_quad_keeps_top_left_and_removes_the_other_three() {
+        let mut root = MultiviewerLayout::default_grid();
+        update_pane(&mut root, 1, |url, label, _| {
+            *url = Some("omt://host/a".into());
+            *label = "A".into();
+        });
+        update_pane(&mut root, 2, |url, label, _| {
+            *url = Some("omt://host/b".into());
+            *label = "B".into();
+        });
+        let (merged, kept) = merge_quad(&root, &[4, 2, 1, 3]).unwrap();
+        assert_eq!(kept, 1);
+        assert_eq!(panes(&merged).len(), 1);
+        let pane = pane_snapshot(&merged, 1).unwrap();
+        assert_eq!(pane.url.as_deref(), Some("omt://host/a"));
+        assert_eq!(pane.label, "A");
+        merged.validate().unwrap();
+    }
+
+    #[test]
+    fn merge_quad_is_the_inverse_of_split_quad() {
+        let mut root = MultiviewerLayout::default_grid();
+        update_pane(&mut root, 2, |url, label, _| {
+            *url = Some("omt://host/a".into());
+            *label = "A".into();
+        });
+        let before = root.clone();
+        let new_ids = next_pane_ids::<3>(&root).unwrap();
+        assert!(split_pane_quad(&mut root, 2, new_ids));
+        let (merged, kept) = merge_quad(&root, &[2, new_ids[0], new_ids[1], new_ids[2]]).unwrap();
+        assert_eq!(kept, 2);
+        // The tree may be rebuilt with a different split order, but the tiles
+        // must occupy the same rectangles with the same content.
+        let mut before_panes = panes(&before);
+        let mut after_panes = panes(&merged);
+        before_panes.sort_by_key(|pane| pane.id);
+        after_panes.sort_by_key(|pane| pane.id);
+        assert_eq!(before_panes, after_panes);
+        let before_geometry = geometry(&before, canvas());
+        let after_geometry = geometry(&merged, canvas());
+        for pane in before_geometry {
+            let other = after_geometry
+                .iter()
+                .find(|candidate| candidate.id == pane.id)
+                .unwrap();
+            assert!((other.rect.min - pane.rect.min).length() < 0.01);
+            assert!((other.rect.max - pane.rect.max).length() < 0.01);
+        }
+    }
+
+    #[test]
+    fn merge_quad_rejects_non_2x2_selections() {
+        let root = MultiviewerLayout::default_grid();
+        assert!(merge_quad(&root, &[1, 2, 3]).is_none());
+        assert!(merge_quad(&root, &[1, 2, 3, 3]).is_none());
+        assert!(merge_quad(&root, &[1, 2, 3, 99]).is_none());
+
+        let grid = Template::Grid4.build();
+        // The top row of a 4×4 grid is not a 2×2 block.
+        assert!(merge_quad(&grid, &[1, 2, 3, 4]).is_none());
+        // A 2×2 block inside a larger grid merges; everything else keeps its
+        // rectangle.
+        let (merged, kept) = merge_quad(&grid, &[1, 2, 5, 6]).unwrap();
+        assert_eq!(kept, 1);
+        assert_eq!(panes(&merged).len(), 13);
+        let before = geometry(&grid, canvas());
+        let after = geometry(&merged, canvas());
+        let merged_rect = before
+            .iter()
+            .filter(|pane| [1, 2, 5, 6].contains(&pane.id))
+            .map(|pane| pane.rect)
+            .reduce(|a, b| a.union(b))
+            .unwrap();
+        let kept_rect = after.iter().find(|pane| pane.id == 1).unwrap().rect;
+        assert!((kept_rect.min - merged_rect.min).length() < 0.01);
+        assert!((kept_rect.max - merged_rect.max).length() < 0.01);
+        for pane in before
+            .iter()
+            .filter(|pane| ![1, 2, 5, 6].contains(&pane.id))
+        {
+            let other = after
+                .iter()
+                .find(|candidate| candidate.id == pane.id)
+                .unwrap();
+            assert!((other.rect.min - pane.rect.min).length() < 0.01);
+            assert!((other.rect.max - pane.rect.max).length() < 0.01);
+        }
+    }
+
+    #[test]
+    fn merge_quad_works_in_a_three_by_three_grid() {
+        let grid = Template::Grid3.build();
+        let before = geometry(&grid, canvas());
+        let (merged, kept) = merge_quad(&grid, &[1, 2, 4, 5]).unwrap();
+        assert_eq!(kept, 1);
+        assert_eq!(panes(&merged).len(), 6);
+        let after = geometry(&merged, canvas());
+        let merged_rect = before
+            .iter()
+            .filter(|pane| [1, 2, 4, 5].contains(&pane.id))
+            .map(|pane| pane.rect)
+            .reduce(|a, b| a.union(b))
+            .unwrap();
+        let kept_rect = after.iter().find(|pane| pane.id == 1).unwrap().rect;
+        assert!((kept_rect.min - merged_rect.min).length() < 0.01);
+        assert!((kept_rect.max - merged_rect.max).length() < 0.01);
+        for pane in before
+            .iter()
+            .filter(|pane| ![1, 2, 4, 5].contains(&pane.id))
+        {
+            let other = after
+                .iter()
+                .find(|candidate| candidate.id == pane.id)
+                .unwrap();
+            assert!((other.rect.min - pane.rect.min).length() < 0.01);
+            assert!((other.rect.max - pane.rect.max).length() < 0.01);
+        }
     }
 
     #[test]

@@ -12,6 +12,9 @@ enum Op {
     SplitQuad {
         target: u16,
     },
+    MergeQuad {
+        ids: [u16; 4],
+    },
     Remove {
         target: u16,
     },
@@ -35,6 +38,8 @@ enum Op {
 fn op_strategy() -> BoxedStrategy<Op> {
     prop_oneof![
         (1_u16..100).prop_map(|target| Op::SplitQuad { target }),
+        (1_u16..100, 1_u16..100, 1_u16..100, 1_u16..100)
+            .prop_map(|(a, b, c, d)| Op::MergeQuad { ids: [a, b, c, d] }),
         (1_u16..100).prop_map(|target| Op::Remove { target }),
         (1_u16..100, 1_u16..100).prop_map(|(a, b)| Op::Swap { a, b }),
         (1_u16..100, 0_u8..32, any::<u8>(), any::<bool>()).prop_map(
@@ -60,6 +65,12 @@ fn apply(history: &mut LayoutHistory, op: Op) {
                 return;
             };
             if layout::split_pane_quad(&mut next, u64::from(target), new_ids) {
+                history.replace(next);
+            }
+        }
+        Op::MergeQuad { ids } => {
+            let ids: Vec<u64> = ids.into_iter().map(u64::from).collect();
+            if let Some((next, _)) = layout::merge_quad(&history.current, &ids) {
                 history.replace(next);
             }
         }

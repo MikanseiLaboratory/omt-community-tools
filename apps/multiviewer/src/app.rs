@@ -1,6 +1,6 @@
 //! egui/eframe Multiviewer application.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
@@ -108,11 +108,12 @@ enum Action {
     Undo,
     Redo,
     SplitQuad,
-    RemovePane,
+    MergeQuad,
     ClearPane,
     ToggleMeters,
     ToggleFullscreen,
     Select(u64),
+    ToggleSelect(u64),
     Focus(u64),
     AssignAuto(String),
     Label { pane: u64, label: String },
@@ -129,6 +130,7 @@ pub struct MultiviewerApp {
     history: LayoutHistory,
     show_meters: bool,
     selected: Option<u64>,
+    selection: BTreeSet<u64>,
     focus: Option<u64>,
     fullscreen: bool,
     fullscreen_applied: bool,
@@ -167,6 +169,10 @@ impl MultiviewerApp {
             ),
         };
         let selected = layout::panes(&history.current).first().map(|pane| pane.id);
+        let mut selection = BTreeSet::new();
+        if let Some(id) = selected {
+            selection.insert(id);
+        }
         let (tx, rx) = channel();
         Self {
             language,
@@ -176,6 +182,7 @@ impl MultiviewerApp {
             history,
             show_meters,
             selected,
+            selection,
             focus: None,
             fullscreen: false,
             fullscreen_applied: false,
@@ -403,7 +410,12 @@ impl MultiviewerApp {
             match action {
                 Action::Template(template) => {
                     self.history.replace(template.build());
-                    self.selected = layout::panes(&self.history.current).first().map(|p| p.id);
+                    let first = layout::panes(&self.history.current).first().map(|p| p.id);
+                    self.selection.clear();
+                    self.selected = first;
+                    if let Some(id) = first {
+                        self.selection.insert(id);
+                    }
                     self.focus = None;
                     self.changed();
                 }
@@ -446,27 +458,30 @@ impl MultiviewerApp {
                     let mut next = self.history.current.clone();
                     if layout::split_pane_quad(&mut next, selected, new_ids) {
                         self.history.replace(next);
+                        self.select_single(selected);
                         self.focus = None;
                         self.changed();
                     }
                 }
-                Action::RemovePane => {
-                    let Some(selected) = self.selected else {
-                        continue;
-                    };
-                    if let Some(next) = layout::remove_pane(&self.history.current, selected) {
+                Action::MergeQuad => {
+                    let ids = self.selected_ids();
+                    if let Some((next, kept)) = layout::merge_quad(&self.history.current, &ids) {
+                        let cleared = layout::panes(&self.history.current).iter().any(|pane| {
+                            ids.contains(&pane.id) && pane.id != kept && pane.url.is_some()
+                        });
                         self.history.replace(next);
-                        self.ensure_selection();
+                        self.select_single(kept);
                         self.focus = None;
                         self.changed();
-                    } else {
-                        self.notice = Some(
-                            self.text(
-                                "The last pane cannot be removed. Clear its source instead.",
-                                "最後のペインは削除できません。ソースを外してください。",
-                            )
-                            .to_string(),
-                        );
+                        if cleared {
+                            self.notice = Some(
+                                self.text(
+                                    "Merged 4 tiles. The top-left source was kept; sources in the other tiles were cleared.",
+                                    "4 タイルを結合しました。左上のソースを残し、他のソースは解除しました。",
+                                )
+                                .to_string(),
+                            );
+                        }
                     }
                 }
                 Action::ClearPane => {
@@ -491,7 +506,8 @@ impl MultiviewerApp {
                 Action::ToggleFullscreen => {
                     self.fullscreen = !self.fullscreen;
                 }
-                Action::Select(pane) => self.selected = Some(pane),
+                Action::Select(pane) => self.select_single(pane),
+                Action::ToggleSelect(pane) => self.toggle_selection(pane),
                 Action::Focus(pane) => self.focus = Some(pane),
                 Action::AssignAuto(url) => {
                     if let Some(pane) =
@@ -538,15 +554,47 @@ impl MultiviewerApp {
     }
 
     fn ensure_selection(&mut self) {
-        if self
-            .selected
-            .is_some_and(|id| layout::pane_snapshot(&self.history.current, id).is_some())
-        {
+        let existing: BTreeSet<u64> = layout::panes(&self.history.current)
+            .into_iter()
+            .map(|pane| pane.id)
+            .collect();
+        self.selection.retain(|id| existing.contains(id));
+        if self.selected.is_some_and(|id| existing.contains(&id)) {
+            if let Some(selected) = self.selected {
+                self.selection.insert(selected);
+            }
             return;
         }
-        self.selected = layout::panes(&self.history.current)
-            .first()
-            .map(|pane| pane.id);
+        self.selected = self
+            .selection
+            .iter()
+            .next()
+            .copied()
+            .or_else(|| existing.iter().next().copied());
+        if let Some(selected) = self.selected {
+            self.selection.insert(selected);
+        }
+    }
+
+    fn select_single(&mut self, pane: u64) {
+        self.selected = Some(pane);
+        self.selection.clear();
+        self.selection.insert(pane);
+    }
+
+    fn toggle_selection(&mut self, pane: u64) {
+        if self.selection.remove(&pane) {
+            if self.selected == Some(pane) {
+                self.selected = self.selection.iter().next().copied();
+            }
+        } else {
+            self.selection.insert(pane);
+            self.selected = Some(pane);
+        }
+    }
+
+    fn selected_ids(&self) -> Vec<u64> {
+        self.selection.iter().copied().collect()
     }
 
     fn assign_source(&mut self, pane_id: u64, url: String) {
@@ -586,7 +634,7 @@ impl MultiviewerApp {
         });
         if next != self.history.current {
             self.history.replace(next);
-            self.selected = Some(pane_id);
+            self.select_single(pane_id);
             self.focus = None;
             self.changed();
         }
@@ -667,6 +715,38 @@ impl MultiviewerApp {
                         .clicked()
                     {
                         actions.push(Action::Redo);
+                    }
+                    if self.selection.len() > 1 {
+                        ui.separator();
+                        let ids = self.selected_ids();
+                        let mergeable = layout::merge_quad(&self.history.current, &ids).is_some();
+                        let count = if self.japanese() {
+                            format!("{} 個選択", ids.len())
+                        } else {
+                            format!("{} selected", ids.len())
+                        };
+                        ui.label(RichText::new(count).small().color(chrome.text_muted));
+                        let tooltip = if mergeable {
+                            self.text(
+                                "Merge the four selected tiles into the top-left tile. Sources in the other tiles are cleared.",
+                                "選択した 4 タイルを左上のタイルに結合します。他のタイルのソースは解除されます。",
+                            )
+                        } else {
+                            self.text(
+                                "Select four equal tiles forming a 2×2 block to merge them.",
+                                "同じサイズの 4 タイルを 2×2 に選択して結合します。",
+                            )
+                        };
+                        if ui
+                            .add_enabled(
+                                mergeable,
+                                egui::Button::new(self.text("Merge", "結合")),
+                            )
+                            .on_hover_text(tooltip)
+                            .clicked()
+                        {
+                            actions.push(Action::MergeQuad);
+                        }
                     }
                     ui.separator();
                     if ui
@@ -933,6 +1013,21 @@ impl MultiviewerApp {
                             });
                         });
                 }
+                if self.selection.len() <= 1 {
+                    ui.add_space(8.0);
+                    let hint = if cfg!(target_os = "macos") {
+                        self.text(
+                            "Shift-click or Cmd-click tiles to select more.",
+                            "Shift クリックまたは ⌘ クリックで複数選択できます。",
+                        )
+                    } else {
+                        self.text(
+                            "Shift-click or Ctrl-click tiles to select more.",
+                            "Shift クリックまたは Ctrl クリックで複数選択できます。",
+                        )
+                    };
+                    ui.label(RichText::new(hint).size(11.0).color(chrome.text_muted));
+                }
                 if let Some(notice) = self.notice.as_ref() {
                     ui.add_space(10.0);
                     Frame::new()
@@ -1022,7 +1117,13 @@ impl MultiviewerApp {
                         Sense::click_and_drag(),
                     );
                     if response.clicked() {
-                        actions.push(Action::Select(geometry.id));
+                        let additive =
+                            ctx.input(|input| input.modifiers.command || input.modifiers.shift);
+                        if additive {
+                            actions.push(Action::ToggleSelect(geometry.id));
+                        } else {
+                            actions.push(Action::Select(geometry.id));
+                        }
                     }
                     if response.double_clicked() {
                         if self.focus == Some(geometry.id) {
@@ -1042,6 +1143,28 @@ impl MultiviewerApp {
                             .strong()
                             .color(chrome.text),
                         );
+                        if self.selection.len() > 1 && self.selection.contains(&geometry.id) {
+                            let ids = self.selected_ids();
+                            let mergeable =
+                                layout::merge_quad(&self.history.current, &ids).is_some();
+                            if ui
+                                .add_enabled(
+                                    mergeable,
+                                    egui::Button::new(
+                                        self.text("Merge 4 tiles", "4 タイルを結合"),
+                                    ),
+                                )
+                                .on_hover_text(self.text(
+                                    "Merge the selected tiles into the top-left tile. Sources in the other tiles are cleared.",
+                                    "選択したタイルを左上に結合します。他のタイルのソースは解除されます。",
+                                ))
+                                .clicked()
+                            {
+                                actions.push(Action::MergeQuad);
+                                ui.close();
+                            }
+                            ui.separator();
+                        }
                         if ui
                             .button(self.text("Split into 4", "4分割"))
                             .on_hover_text(self.text(
@@ -1052,14 +1175,6 @@ impl MultiviewerApp {
                         {
                             actions.push(Action::Select(geometry.id));
                             actions.push(Action::SplitQuad);
-                            ui.close();
-                        }
-                        if ui
-                            .button(self.text("Remove tile", "タイルを削除"))
-                            .clicked()
-                        {
-                            actions.push(Action::Select(geometry.id));
-                            actions.push(Action::RemovePane);
                             ui.close();
                         }
                         ui.separator();
@@ -1083,11 +1198,11 @@ impl MultiviewerApp {
                     );
                     if drag.drag_started() {
                         self.drag_pane = Some(geometry.id);
-                        self.selected = Some(geometry.id);
+                        self.select_single(geometry.id);
                     }
                 }
 
-                // A visible toolbar on the selected tile makes split/remove
+                // A visible toolbar on the selected tile makes the 2×2 split
                 // discoverable without hunting through the top bar.
                 if let Some(selected) = self.selected
                     && self.focus != Some(selected)
@@ -1160,8 +1275,8 @@ impl MultiviewerApp {
     ) {
         let chrome = self.chrome;
         let pane = geometry.rect;
-        let wide = pane.width() >= 300.0;
-        let bar_width = if wide { 210.0 } else { 64.0 };
+        let wide = pane.width() >= 180.0;
+        let bar_width = if wide { 120.0 } else { 64.0 };
         if pane.width() < bar_width + 16.0 || pane.height() < 56.0 {
             return;
         }
@@ -1198,10 +1313,6 @@ impl MultiviewerApp {
                         actions.push(Action::Select(geometry.id));
                         actions.push(Action::SplitQuad);
                     }
-                    if ui.add(style(self.text("Remove", "削除"))).clicked() {
-                        actions.push(Action::Select(geometry.id));
-                        actions.push(Action::RemovePane);
-                    }
                 } else {
                     ui.menu_button(self.text("Edit", "編集"), |ui| {
                         if ui
@@ -1214,14 +1325,6 @@ impl MultiviewerApp {
                         {
                             actions.push(Action::Select(geometry.id));
                             actions.push(Action::SplitQuad);
-                            ui.close();
-                        }
-                        if ui
-                            .button(self.text("Remove tile", "タイルを削除"))
-                            .clicked()
-                        {
-                            actions.push(Action::Select(geometry.id));
-                            actions.push(Action::RemovePane);
                             ui.close();
                         }
                     });
@@ -1369,11 +1472,16 @@ impl MultiviewerApp {
             Stroke::new(1.0, chrome.border),
             StrokeKind::Inside,
         );
-        if self.selected == Some(pane.id) {
+        if self.selection.contains(&pane.id) {
+            let width = if self.selected == Some(pane.id) {
+                2.0
+            } else {
+                1.5
+            };
             painter.rect_stroke(
                 rect,
                 CornerRadius::ZERO,
-                Stroke::new(2.0, chrome.accent),
+                Stroke::new(width, chrome.accent),
                 StrokeKind::Inside,
             );
         }

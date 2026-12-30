@@ -19,6 +19,9 @@ enum Op {
     SplitQuad {
         target: u16,
     },
+    MergeQuad {
+        ids: [u16; 4],
+    },
     Remove {
         target: u16,
     },
@@ -80,6 +83,12 @@ fn apply(history: &mut LayoutHistory, op: Op) {
                 return;
             };
             if layout::split_pane_quad(&mut next, u64::from(target), new_ids) {
+                history.replace(next);
+            }
+        }
+        Op::MergeQuad { ids } => {
+            let ids: Vec<u64> = ids.into_iter().map(u64::from).collect();
+            if let Some((next, _)) = layout::merge_quad(&history.current, &ids) {
                 history.replace(next);
             }
         }
