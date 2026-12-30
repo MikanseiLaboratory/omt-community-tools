@@ -20,6 +20,7 @@ anyhow.workspace = true
 clap.workspace = true
 eframe.workspace = true
 egui.workspace = true
+multiviewer-core.workspace = true
 omt-media.workspace = true
 parking_lot.workspace = true
 serde_json.workspace = true
@@ -27,3 +28,4 @@ suite-core = { workspace = true, features = ["egui-fonts"] }
 
 [dev-dependencies]
 openmediatransport.workspace = true
+proptest = "1"

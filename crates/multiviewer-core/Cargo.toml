@@ -1,0 +1,12 @@
+[package]
+name = "multiviewer-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Pure layout, geometry and history logic for OMT Multiviewer"
+
+[dependencies]
+emath.workspace = true
+suite-core.workspace = true

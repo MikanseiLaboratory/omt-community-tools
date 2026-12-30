@@ -46,6 +46,16 @@ Multiviewer requests the source's reduced-bandwidth Preview stream by default. D
 
 > **First launch:** macOS/Windows may show a first-launch security prompt; Linux needs Avahi for discovery and a Vulkan driver.
 
+## Testing
+
+Run the workspace tests, including the property-based Multiviewer layout tests, with:
+
+```sh
+cargo test -p multiviewer-core -p omt-multiviewer -p omt-media
+```
+
+The Multiviewer also has `cargo-fuzz` targets for arbitrary configuration bytes and layout operation sequences. See [fuzz/README.md](fuzz/README.md) for commands and corpus handling.
+
 ## License
 
 [PolyForm Shield 1.0.0](LICENSE) — source-available; see the license for terms.

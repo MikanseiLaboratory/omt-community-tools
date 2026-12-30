@@ -448,7 +448,16 @@ impl MultiviewerApp {
                         );
                         continue;
                     }
-                    let new_id = layout::next_pane_id(&self.history.current);
+                    let Some(new_id) = layout::next_pane_id(&self.history.current) else {
+                        self.notice = Some(
+                            self.text(
+                                "No pane ids remain in this layout.",
+                                "このレイアウトに割り当てられるペイン ID が残っていません。",
+                            )
+                            .to_string(),
+                        );
+                        continue;
+                    };
                     self.history.checkpoint();
                     if layout::split_pane(&mut self.history.current, selected, axis, new_id) {
                         self.selected = Some(new_id);
@@ -1156,7 +1165,7 @@ impl MultiviewerApp {
                 && content.width() > 1.0
                 && content.height() > 1.0
             {
-                let (target, uv) = picture_rect(content, source_size, pane.fit);
+                let (target, uv) = layout::picture_rect(content, source_size, pane.fit);
                 painter.image(texture.texture_id, target, uv, Color32::WHITE);
                 has_fresh_video = entry
                     .last_frame_at
@@ -1260,7 +1269,16 @@ impl MultiviewerApp {
                     );
                     return;
                 }
-                let new_id = layout::next_pane_id(&self.history.current);
+                let Some(new_id) = layout::next_pane_id(&self.history.current) else {
+                    self.notice = Some(
+                        self.text(
+                            "No pane ids remain in this layout.",
+                            "このレイアウトに割り当てられるペイン ID が残っていません。",
+                        )
+                        .to_string(),
+                    );
+                    return;
+                };
                 let mut next = self.history.current.clone();
                 if layout::split_pane(&mut next, target.id, axis, new_id) {
                     // A split always inserts the empty pane as the second child;
@@ -1321,35 +1339,6 @@ impl eframe::App for MultiviewerApp {
     }
 }
 
-fn picture_rect(pane: Rect, source: Vec2, fit: MultiviewerFit) -> (Rect, Rect) {
-    let pane_aspect = (pane.width() / pane.height().max(1.0)).max(0.001);
-    let source_aspect = (source.x / source.y.max(1.0)).max(0.001);
-    match fit {
-        MultiviewerFit::Fit => {
-            let (width, height) = if source_aspect > pane_aspect {
-                (pane.width(), pane.width() / source_aspect)
-            } else {
-                (pane.height() * source_aspect, pane.height())
-            };
-            let target = Rect::from_center_size(pane.center(), Vec2::new(width, height));
-            (target, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)))
-        }
-        MultiviewerFit::Fill => {
-            let (u0, v0, u1, v1) = if source_aspect > pane_aspect {
-                let width = pane_aspect / source_aspect;
-                ((1.0 - width) / 2.0, 0.0, (1.0 + width) / 2.0, 1.0)
-            } else {
-                let height = source_aspect / pane_aspect;
-                (0.0, (1.0 - height) / 2.0, 1.0, (1.0 + height) / 2.0)
-            };
-            (
-                pane,
-                Rect::from_min_max(Pos2::new(u0, v0), Pos2::new(u1, v1)),
-            )
-        }
-    }
-}
-
 fn draw_meter(painter: &egui::Painter, bar: Rect, levels: AudioLevels) {
     if levels.channels == 0 {
         return;
@@ -1376,29 +1365,5 @@ fn draw_meter(painter: &egui::Painter, bar: Rect, levels: AudioLevels) {
             );
             painter.rect_filled(fill, CornerRadius::ZERO, color);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fit_letterboxes_without_cropping() {
-        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
-        let (target, uv) = picture_rect(pane, Vec2::new(1920.0, 1080.0), MultiviewerFit::Fit);
-        assert!((target.width() - 400.0).abs() < 0.01);
-        assert!((target.height() - 225.0).abs() < 0.01);
-        assert!((target.center().y - 150.0).abs() < 0.01);
-        assert_eq!(uv, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)));
-    }
-
-    #[test]
-    fn fill_crops_wide_source_at_the_sides() {
-        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
-        let (target, uv) = picture_rect(pane, Vec2::new(1920.0, 1080.0), MultiviewerFit::Fill);
-        assert_eq!(target, pane);
-        assert!(uv.left() > 0.0 && uv.right() < 1.0);
-        assert!((uv.width() / uv.height() - (4.0 / 3.0) / (16.0 / 9.0)).abs() < 0.001);
     }
 }

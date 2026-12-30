@@ -1,6 +1,6 @@
 //! Split-tree layout operations, geometry and undo history.
 
-use egui::{Pos2, Rect};
+use emath::{Pos2, Rect, Vec2};
 use suite_core::{MultiviewerAxis, MultiviewerFit, MultiviewerLayout, MultiviewerPane};
 
 /// Minimum pane extent in points while dragging a divider.
@@ -66,7 +66,11 @@ fn collect(
             first,
             second,
         } => {
-            let ratio = ratio.clamp(0.01, 0.99);
+            let ratio = if ratio.is_finite() {
+                ratio.clamp(0.01, 0.99)
+            } else {
+                0.5
+            };
             let (first_rect, second_rect, hit_rect) = match axis {
                 MultiviewerAxis::Columns => {
                     let x = rect.left() + rect.width() * ratio;
@@ -195,6 +199,18 @@ pub fn split_pane(
     axis: MultiviewerAxis,
     new_id: u64,
 ) -> bool {
+    if new_id == 0 || panes(root).len() >= 64 || pane_snapshot(root, new_id).is_some() {
+        return false;
+    }
+    split_pane_inner(root, target, axis, new_id)
+}
+
+fn split_pane_inner(
+    root: &mut MultiviewerLayout,
+    target: u64,
+    axis: MultiviewerAxis,
+    new_id: u64,
+) -> bool {
     match root {
         MultiviewerLayout::Pane {
             id,
@@ -225,7 +241,8 @@ pub fn split_pane(
             true
         }
         MultiviewerLayout::Split { first, second, .. } => {
-            split_pane(first, target, axis, new_id) || split_pane(second, target, axis, new_id)
+            split_pane_inner(first, target, axis, new_id)
+                || split_pane_inner(second, target, axis, new_id)
         }
     }
 }
@@ -285,33 +302,25 @@ pub fn swap_panes(root: &mut MultiviewerLayout, a: u64, b: u64) -> bool {
 
 /// Set the ratio at a split path.
 pub fn set_ratio(root: &mut MultiviewerLayout, path: &[Branch], value: f32) -> bool {
-    if path.is_empty() {
-        return match root {
-            MultiviewerLayout::Split { ratio, .. } => {
-                *ratio = value;
-                true
-            }
-            _ => false,
+    if !value.is_finite() {
+        return false;
+    }
+    let value = value.clamp(0.01, 0.99);
+    let mut node = root;
+    for branch in path {
+        let MultiviewerLayout::Split { first, second, .. } = node else {
+            return false;
+        };
+        node = match branch {
+            Branch::First => first,
+            Branch::Second => second,
         };
     }
-    let (branch, rest) = path.split_first().expect("checked non-empty");
-    let MultiviewerLayout::Split {
-        ratio,
-        first,
-        second,
-        ..
-    } = root
-    else {
-        return false;
-    };
-    if rest.is_empty() {
+    if let MultiviewerLayout::Split { ratio, .. } = node {
         *ratio = value;
         return true;
     }
-    match branch {
-        Branch::First => set_ratio(first, rest, value),
-        Branch::Second => set_ratio(second, rest, value),
-    }
+    false
 }
 
 /// Clamp a proposed ratio so both subtrees keep at least `min_extent` points
@@ -332,7 +341,7 @@ pub fn ratio_bounds(
     else {
         return None;
     };
-    if extent <= 0.0 {
+    if !extent.is_finite() || extent <= 0.0 || !min_extent.is_finite() || min_extent < 0.0 {
         return None;
     }
     let min_first = min_extent_along(first, *axis, min_extent);
@@ -344,19 +353,34 @@ pub fn ratio_bounds(
     (lo <= hi).then_some((lo, hi))
 }
 
-/// Minimum extent of a subtree along an axis.
+/// Minimum extent a subtree needs along an axis so every descendant pane can
+/// keep at least `min_pane` points at the subtree's current split ratios.
+///
+/// A nested split on the same axis amplifies the requirement: if a child has
+/// only `ratio` of its parent's extent, the parent needs `child / ratio` to
+/// leave that child with its own minimum. Simply adding the children's minima
+/// underestimates the space when the parent ratio is not 0.5.
 pub fn min_extent_along(node: &MultiviewerLayout, axis: MultiviewerAxis, min_pane: f32) -> f32 {
     match node {
         MultiviewerLayout::Pane { .. } => min_pane,
         MultiviewerLayout::Split {
             axis: split_axis,
+            ratio,
             first,
             second,
-            ..
         } => {
             let a = min_extent_along(first, axis, min_pane);
             let b = min_extent_along(second, axis, min_pane);
-            if *split_axis == axis { a + b } else { a.max(b) }
+            if *split_axis == axis {
+                let ratio = if ratio.is_finite() {
+                    ratio.clamp(0.01, 0.99)
+                } else {
+                    0.5
+                };
+                (a / ratio).max(b / (1.0 - ratio))
+            } else {
+                a.max(b)
+            }
         }
     }
 }
@@ -575,9 +599,14 @@ impl LayoutHistory {
     }
 }
 
-/// Next unused pane id.
-pub fn next_pane_id(root: &MultiviewerLayout) -> u64 {
-    panes(root).iter().map(|pane| pane.id).max().unwrap_or(0) + 1
+/// Next unused pane id, or `None` when the id space is exhausted.
+pub fn next_pane_id(root: &MultiviewerLayout) -> Option<u64> {
+    panes(root)
+        .iter()
+        .map(|pane| pane.id)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
 }
 
 /// Find the first pane without a source.
@@ -627,6 +656,55 @@ pub fn edge_drop_axis(rect: Rect, point: Pos2) -> Option<(MultiviewerAxis, bool)
     }
 }
 
+/// Compute the destination rectangle and source UV rectangle for a pane.
+///
+/// `Fit` keeps the whole source and letterboxes/pillarboxes as needed. `Fill`
+/// keeps the aspect ratio and crops the overflowing edges. Both return a UV
+/// rectangle inside `0..=1` and a destination inside `pane`.
+pub fn picture_rect(pane: Rect, source: Vec2, fit: MultiviewerFit) -> (Rect, Rect) {
+    let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    if !pane.width().is_finite()
+        || !pane.height().is_finite()
+        || !source.x.is_finite()
+        || !source.y.is_finite()
+        || pane.width() <= 0.0
+        || pane.height() <= 0.0
+        || source.x <= 0.0
+        || source.y <= 0.0
+    {
+        return match fit {
+            MultiviewerFit::Fit => (Rect::from_center_size(pane.center(), Vec2::ZERO), full_uv),
+            MultiviewerFit::Fill => (pane, full_uv),
+        };
+    }
+    let pane_aspect = pane.width() / pane.height();
+    let source_aspect = source.x / source.y;
+    match fit {
+        MultiviewerFit::Fit => {
+            let (width, height) = if source_aspect > pane_aspect {
+                (pane.width(), pane.width() / source_aspect)
+            } else {
+                (pane.height() * source_aspect, pane.height())
+            };
+            let target = Rect::from_center_size(pane.center(), Vec2::new(width, height));
+            (target, full_uv)
+        }
+        MultiviewerFit::Fill => {
+            let (u0, v0, u1, v1) = if source_aspect > pane_aspect {
+                let width = pane_aspect / source_aspect;
+                ((1.0 - width) / 2.0, 0.0, (1.0 + width) / 2.0, 1.0)
+            } else {
+                let height = source_aspect / pane_aspect;
+                (0.0, (1.0 - height) / 2.0, 1.0, (1.0 + height) / 2.0)
+            };
+            (
+                pane,
+                Rect::from_min_max(Pos2::new(u0, v0), Pos2::new(u1, v1)),
+            )
+        }
+    }
+}
+
 /// Rectangular union used only in tests to prove tiling invariants.
 #[cfg(test)]
 fn approximate_area(rects: &[Rect]) -> f32 {
@@ -636,7 +714,6 @@ fn approximate_area(rects: &[Rect]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::Vec2;
 
     fn canvas() -> Rect {
         Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0))
@@ -787,5 +864,69 @@ mod tests {
                 assert!(intersection.width() <= 0.01 || intersection.height() <= 0.01);
             }
         }
+    }
+
+    #[test]
+    fn nested_divider_edit_changes_the_nested_node_only() {
+        let mut root = MultiviewerLayout::default_grid();
+        assert!(set_ratio(&mut root, &[Branch::First], 0.25));
+        let (_, handles) = geometry(&root, canvas());
+        let root_handle = handles
+            .iter()
+            .find(|handle| handle.path.is_empty())
+            .unwrap();
+        let nested = handles
+            .iter()
+            .find(|handle| handle.path == [Branch::First])
+            .unwrap();
+        assert!((root_handle.ratio - 0.5).abs() < 0.001);
+        assert!((nested.ratio - 0.25).abs() < 0.001);
+    }
+
+    #[test]
+    fn nested_ratio_minimum_is_larger_than_the_sum_of_leaf_minima() {
+        let mut root = Template::Grid4.build();
+        let new_id = next_pane_id(&root).unwrap();
+        assert!(split_pane(&mut root, 1, MultiviewerAxis::Rows, new_id));
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0));
+        let (_, handles) = geometry(&root, canvas);
+        let root_handle = handles
+            .iter()
+            .find(|handle| handle.path.is_empty())
+            .unwrap();
+        let (lo, _) = ratio_bounds(
+            &root,
+            &root_handle.path,
+            root_handle.node_rect.height(),
+            MIN_PANE_EXTENT,
+        )
+        .unwrap();
+        let mut at_minimum = root.clone();
+        assert!(set_ratio(&mut at_minimum, &root_handle.path, lo));
+        let (panes, _) = geometry(&at_minimum, canvas);
+        assert!(
+            panes
+                .iter()
+                .all(|pane| pane.rect.height() >= MIN_PANE_EXTENT - 0.05)
+        );
+    }
+
+    #[test]
+    fn fit_letterboxes_without_cropping() {
+        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
+        let (target, uv) = picture_rect(pane, Vec2::new(1920.0, 1080.0), MultiviewerFit::Fit);
+        assert!((target.width() - 400.0).abs() < 0.01);
+        assert!((target.height() - 225.0).abs() < 0.01);
+        assert!((target.center().y - 150.0).abs() < 0.01);
+        assert_eq!(uv, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)));
+    }
+
+    #[test]
+    fn fill_crops_wide_source_at_the_sides() {
+        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
+        let (target, uv) = picture_rect(pane, Vec2::new(1920.0, 1080.0), MultiviewerFit::Fill);
+        assert_eq!(target, pane);
+        assert!(uv.left() > 0.0 && uv.right() < 1.0);
+        assert!((uv.width() / uv.height() - (4.0 / 3.0) / (16.0 / 9.0)).abs() < 0.001);
     }
 }

@@ -358,6 +358,7 @@ fn peaks(packet: &openmediatransport::DecodedAudioFrame) -> AudioLevels {
 mod tests {
     use super::*;
     use openmediatransport::DecodedAudioFrame;
+    use proptest::prelude::*;
 
     fn audio(channels: i32, samples: i32, data: Vec<f32>) -> DecodedAudioFrame {
         let mut bytes = Vec::new();
@@ -400,5 +401,60 @@ mod tests {
         assert_eq!(levels.peak_l, 0.0);
         assert_eq!(levels.peak_r, 0.0);
         assert_eq!(levels.channels, 2);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn arbitrary_pcm_never_panics_or_produces_nan_peaks(
+            bytes in prop::collection::vec(any::<u8>(), 0..512),
+            channels in -4_i32..12,
+            samples in -4_i32..128,
+        ) {
+            let packet = DecodedAudioFrame {
+                timestamp: 0,
+                sample_rate: 48_000,
+                channels,
+                samples_per_channel: samples,
+                active_channels: 0,
+                pcm_planar_f32: Arc::from(bytes),
+                frame_metadata: None,
+            };
+            let levels = peaks(&packet);
+            prop_assert!(!levels.peak_l.is_nan());
+            prop_assert!(!levels.peak_r.is_nan());
+            prop_assert_eq!(levels.channels, channels);
+            prop_assert_eq!(levels.sample_rate, 48_000);
+            if channels <= 1 {
+                prop_assert_eq!(levels.peak_r, 0.0);
+            }
+        }
+
+        #[test]
+        fn finite_planar_samples_match_the_reference_peaks(
+            channels in 1_usize..=6,
+            samples in 0_usize..=32,
+            data in prop::collection::vec(-1.0_f32..1.0, 0..=6 * 32),
+        ) {
+            let needed = channels * samples;
+            let mut planar = data;
+            planar.resize(needed, 0.0);
+            let packet = audio(channels as i32, samples as i32, planar.clone());
+            let levels = peaks(&packet);
+            let expected_l = planar[..samples]
+                .iter()
+                .fold(0.0_f32, |acc, sample| acc.max(sample.abs()));
+            let expected_r = if channels > 1 {
+                planar[samples..samples * 2]
+                    .iter()
+                    .fold(0.0_f32, |acc, sample| acc.max(sample.abs()))
+            } else {
+                0.0
+            };
+            prop_assert!((levels.peak_l - expected_l).abs() < 0.000_001);
+            prop_assert!((levels.peak_r - expected_r).abs() < 0.000_001);
+            prop_assert_eq!(levels.channels, channels as i32);
+        }
     }
 }

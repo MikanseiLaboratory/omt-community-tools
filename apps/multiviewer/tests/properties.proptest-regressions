@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 499c45eb59ea6c66e3907cb343dcb84e80aecc94f23d6970635cd18cd29430ae # shrinks to ops = [Template { index: 2 }, SplitNext { target: 1, axis: false }], value = 0
+cc ff764756839bd81f7ca17b30047b8d44bfbcad3a59efadc1edccab5de09e01c5 # shrinks to ops = [Template { index: 6 }, SplitExplicit { target: 1, new_id: 65, axis: false }], show_meters = false
+cc e1a20dd63eb0be7d4b9b1bb20ac03de046bcda48c3393accbf5c42975dad267f # shrinks to ops = [Template { index: 2 }, SetRatio { path: [], hundredths: 0 }], value = 0
