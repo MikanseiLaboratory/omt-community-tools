@@ -197,25 +197,31 @@ fn update_pane_dyn(
     }
 }
 
-/// Split the target pane into two, putting an empty pane after it.
-pub fn split_pane(
-    root: &mut MultiviewerLayout,
-    target: u64,
-    axis: MultiviewerAxis,
-    new_id: u64,
-) -> bool {
-    if new_id == 0 || panes(root).len() >= 64 || pane_snapshot(root, new_id).is_some() {
+/// Split the target pane into a 2×2 grid of four 16:9 tiles.
+///
+/// The target keeps its id and content in the top-left tile. The three
+/// `new_ids` become the top-right, bottom-left and bottom-right tiles.
+pub fn split_pane_quad(root: &mut MultiviewerLayout, target: u64, new_ids: [u64; 3]) -> bool {
+    if panes(root).len() + 3 > 64 {
         return false;
     }
-    split_pane_inner(root, target, axis, new_id)
+    if new_ids.contains(&0)
+        || new_ids[0] == new_ids[1]
+        || new_ids[1] == new_ids[2]
+        || new_ids[0] == new_ids[2]
+    {
+        return false;
+    }
+    if pane_snapshot(root, target).is_none() {
+        return false;
+    }
+    if new_ids.iter().any(|id| pane_snapshot(root, *id).is_some()) {
+        return false;
+    }
+    split_pane_quad_inner(root, target, new_ids)
 }
 
-fn split_pane_inner(
-    root: &mut MultiviewerLayout,
-    target: u64,
-    axis: MultiviewerAxis,
-    new_id: u64,
-) -> bool {
+fn split_pane_quad_inner(root: &mut MultiviewerLayout, target: u64, new_ids: [u64; 3]) -> bool {
     match root {
         MultiviewerLayout::Pane {
             id,
@@ -226,27 +232,32 @@ fn split_pane_inner(
             if *id != target {
                 return false;
             }
-            let old = MultiviewerLayout::Pane {
+            let original = MultiviewerLayout::Pane {
                 id: *id,
                 url: url.take(),
                 label: std::mem::take(label),
                 fit: *fit,
             };
+            let top = MultiviewerLayout::Split {
+                axis: MultiviewerAxis::Columns,
+                first: Box::new(original),
+                second: Box::new(pane(new_ids[0])),
+            };
+            let bottom = MultiviewerLayout::Split {
+                axis: MultiviewerAxis::Columns,
+                first: Box::new(pane(new_ids[1])),
+                second: Box::new(pane(new_ids[2])),
+            };
             *root = MultiviewerLayout::Split {
-                axis,
-                first: Box::new(old),
-                second: Box::new(MultiviewerLayout::Pane {
-                    id: new_id,
-                    url: None,
-                    label: String::new(),
-                    fit: MultiviewerFit::Fit,
-                }),
+                axis: MultiviewerAxis::Rows,
+                first: Box::new(top),
+                second: Box::new(bottom),
             };
             true
         }
         MultiviewerLayout::Split { first, second, .. } => {
-            split_pane_inner(first, target, axis, new_id)
-                || split_pane_inner(second, target, axis, new_id)
+            split_pane_quad_inner(first, target, new_ids)
+                || split_pane_quad_inner(second, target, new_ids)
         }
     }
 }
@@ -514,6 +525,16 @@ pub fn next_pane_id(root: &MultiviewerLayout) -> Option<u64> {
         .checked_add(1)
 }
 
+/// Next `N` pane ids after the highest used id, or `None` when the id space is exhausted.
+pub fn next_pane_ids<const N: usize>(root: &MultiviewerLayout) -> Option<[u64; N]> {
+    let first = next_pane_id(root)?;
+    let mut ids = [0_u64; N];
+    for (index, id) in ids.iter_mut().enumerate() {
+        *id = first.checked_add(index as u64)?;
+    }
+    Some(ids)
+}
+
 /// Find the first pane without a source.
 pub fn first_empty_pane(root: &MultiviewerLayout) -> Option<u64> {
     panes(root)
@@ -533,32 +554,6 @@ pub fn panes_for_sources(root: &MultiviewerLayout) -> Vec<String> {
         }
     }
     urls
-}
-
-/// Whether a point is near an edge of a rectangle. Returns which half to split
-/// for source drag-and-drop.
-pub fn edge_drop_axis(rect: Rect, point: Pos2) -> Option<(MultiviewerAxis, bool)> {
-    if !rect.contains(point) {
-        return None;
-    }
-    let edge = (rect.width().min(rect.height()) * 0.22).clamp(18.0, 96.0);
-    let left = point.x - rect.left();
-    let right = rect.right() - point.x;
-    let top = point.y - rect.top();
-    let bottom = rect.bottom() - point.y;
-    let minimum = left.min(right).min(top).min(bottom);
-    if minimum > edge {
-        return None;
-    }
-    if minimum == left {
-        Some((MultiviewerAxis::Columns, false))
-    } else if minimum == right {
-        Some((MultiviewerAxis::Columns, true))
-    } else if minimum == top {
-        Some((MultiviewerAxis::Rows, false))
-    } else {
-        Some((MultiviewerAxis::Rows, true))
-    }
 }
 
 /// Compute the destination rectangle and source UV rectangle for a pane.
@@ -647,22 +642,87 @@ mod tests {
     }
 
     #[test]
-    fn split_and_remove_keep_tiles_16_9() {
+    fn quad_split_and_remove_keep_tiles_16_9() {
         let mut root = MultiviewerLayout::default_grid();
-        assert!(split_pane(&mut root, 2, MultiviewerAxis::Rows, 9));
+        let new_ids = next_pane_ids::<3>(&root).unwrap();
+        assert!(split_pane_quad(&mut root, 2, new_ids));
         let geometries = geometry(&root, canvas());
-        assert_eq!(geometries.len(), 5);
-        assert!(geometries.iter().any(|pane| pane.id == 9));
+        assert_eq!(geometries.len(), 7);
+        for id in new_ids {
+            assert!(geometries.iter().any(|pane| pane.id == id));
+        }
         for pane in &geometries {
             let aspect = pane.rect.width() / pane.rect.height();
             assert!((aspect - TILE_ASPECT).abs() < 0.001);
         }
-        root = remove_pane(&root, 9).expect("sibling remains");
-        assert_eq!(panes(&root).len(), 4);
+        root = remove_pane(&root, new_ids[0]).expect("sibling remains");
+        assert_eq!(panes(&root).len(), 6);
         for pane in geometry(&root, canvas()) {
             let aspect = pane.rect.width() / pane.rect.height();
             assert!((aspect - TILE_ASPECT).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn quad_split_keeps_target_content_and_adds_empty_tiles() {
+        let mut root = MultiviewerLayout::default_grid();
+        update_pane(&mut root, 2, |url, label, _| {
+            *url = Some("omt://host/a".into());
+            *label = "A".into();
+        });
+        let new_ids = next_pane_ids::<3>(&root).unwrap();
+        assert!(split_pane_quad(&mut root, 2, new_ids));
+        let target = pane_snapshot(&root, 2).unwrap();
+        assert_eq!(target.url.as_deref(), Some("omt://host/a"));
+        assert_eq!(target.label, "A");
+        for id in new_ids {
+            let added = pane_snapshot(&root, id).unwrap();
+            assert!(added.url.is_none());
+            assert!(added.label.is_empty());
+        }
+        // The target stays in the top-left of the new 2×2 group.
+        let ids: Vec<u64> = panes(&root).iter().map(|pane| pane.id).collect();
+        let start = ids.iter().position(|id| *id == 2).unwrap();
+        assert_eq!(
+            &ids[start..start + 4],
+            &[2, new_ids[0], new_ids[1], new_ids[2]]
+        );
+    }
+
+    #[test]
+    fn quad_split_rejects_limits_and_bad_ids() {
+        let mut grid = Template::Grid8.build();
+        assert!(!split_pane_quad(&mut grid, 1, [100, 101, 102]));
+
+        let mut root = MultiviewerLayout::default_grid();
+        assert!(!split_pane_quad(&mut root, 1, [10, 10, 11]));
+        assert!(!split_pane_quad(&mut root, 1, [0, 11, 12]));
+        assert!(!split_pane_quad(&mut root, 1, [2, 11, 12]));
+        assert!(!split_pane_quad(&mut root, 99, [10, 11, 12]));
+        assert_eq!(panes(&root).len(), 4);
+    }
+
+    #[test]
+    fn next_pane_ids_are_consecutive_and_checked() {
+        let root = MultiviewerLayout::default_grid();
+        assert_eq!(next_pane_ids::<3>(&root), Some([5, 6, 7]));
+        let max = MultiviewerLayout::Split {
+            axis: MultiviewerAxis::Columns,
+            first: Box::new(MultiviewerLayout::Pane {
+                id: u64::MAX - 1,
+                url: None,
+                label: String::new(),
+                fit: MultiviewerFit::Fit,
+            }),
+            second: Box::new(MultiviewerLayout::Pane {
+                id: 1,
+                url: None,
+                label: String::new(),
+                fit: MultiviewerFit::Fit,
+            }),
+        };
+        assert_eq!(next_pane_ids::<1>(&max), Some([u64::MAX]));
+        assert_eq!(next_pane_ids::<2>(&max), None);
     }
 
     #[test]

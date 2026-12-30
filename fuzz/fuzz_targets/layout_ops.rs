@@ -6,7 +6,7 @@ use arbitrary::Arbitrary;
 use emath::{Pos2, Rect, Vec2};
 use libfuzzer_sys::fuzz_target;
 use multiviewer_core::{self as layout, LayoutHistory, TILE_ASPECT, Template};
-use suite_core::{MultiviewerAxis, MultiviewerFit, MultiviewerLayout};
+use suite_core::{MultiviewerFit, MultiviewerLayout};
 
 #[derive(Debug, Arbitrary)]
 struct Input {
@@ -16,14 +16,8 @@ struct Input {
 
 #[derive(Debug, Arbitrary)]
 enum Op {
-    SplitNext {
+    SplitQuad {
         target: u16,
-        columns: bool,
-    },
-    SplitExplicit {
-        target: u16,
-        new_id: u16,
-        columns: bool,
     },
     Remove {
         target: u16,
@@ -42,14 +36,6 @@ enum Op {
     },
     Undo,
     Redo,
-}
-
-fn axis(columns: bool) -> MultiviewerAxis {
-    if columns {
-        MultiviewerAxis::Columns
-    } else {
-        MultiviewerAxis::Rows
-    }
 }
 
 fn check(layout: &MultiviewerLayout) {
@@ -88,30 +74,12 @@ fn check(layout: &MultiviewerLayout) {
 
 fn apply(history: &mut LayoutHistory, op: Op) {
     match op {
-        Op::SplitNext { target, columns } => {
-            if layout::panes(&history.current).len() >= 64 {
-                return;
-            }
-            let Some(new_id) = layout::next_pane_id(&history.current) else {
+        Op::SplitQuad { target } => {
+            let mut next = history.current.clone();
+            let Some(new_ids) = layout::next_pane_ids::<3>(&next) else {
                 return;
             };
-            let mut next = history.current.clone();
-            if layout::split_pane(&mut next, u64::from(target), axis(columns), new_id) {
-                history.replace(next);
-            }
-        }
-        Op::SplitExplicit {
-            target,
-            new_id,
-            columns,
-        } => {
-            let mut next = history.current.clone();
-            if layout::split_pane(
-                &mut next,
-                u64::from(target),
-                axis(columns),
-                u64::from(new_id),
-            ) {
+            if layout::split_pane_quad(&mut next, u64::from(target), new_ids) {
                 history.replace(next);
             }
         }

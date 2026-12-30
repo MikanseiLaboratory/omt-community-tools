@@ -16,8 +16,8 @@ use omt_media::{
     GpuVideoContext, SessionState, SourceBrowser,
 };
 use suite_core::{
-    Language, MultiviewerAxis, MultiviewerConfig, MultiviewerFit, MultiviewerPane, ThemePreference,
-    UiChrome, install_egui_cjk_fonts, load_multiviewer_config, save_multiviewer_config,
+    Language, MultiviewerConfig, MultiviewerFit, MultiviewerPane, ThemePreference, UiChrome,
+    install_egui_cjk_fonts, load_multiviewer_config, save_multiviewer_config,
 };
 
 use omt_multiviewer::layout::{self, LayoutHistory, PaneGeometry, Template};
@@ -107,7 +107,7 @@ enum Action {
     Template(Template),
     Undo,
     Redo,
-    Split(MultiviewerAxis),
+    SplitQuad,
     RemovePane,
     ClearPane,
     ToggleMeters,
@@ -419,11 +419,11 @@ impl MultiviewerApp {
                         self.changed();
                     }
                 }
-                Action::Split(axis) => {
+                Action::SplitQuad => {
                     let Some(selected) = self.selected else {
                         continue;
                     };
-                    if layout::panes(&self.history.current).len() >= 64 {
+                    if layout::panes(&self.history.current).len() + 3 > 64 {
                         self.notice = Some(
                             self.text(
                                 "A layout can contain at most 64 panes.",
@@ -433,7 +433,7 @@ impl MultiviewerApp {
                         );
                         continue;
                     }
-                    let Some(new_id) = layout::next_pane_id(&self.history.current) else {
+                    let Some(new_ids) = layout::next_pane_ids::<3>(&self.history.current) else {
                         self.notice = Some(
                             self.text(
                                 "No pane ids remain in this layout.",
@@ -443,13 +443,11 @@ impl MultiviewerApp {
                         );
                         continue;
                     };
-                    self.history.checkpoint();
-                    if layout::split_pane(&mut self.history.current, selected, axis, new_id) {
-                        self.selected = Some(new_id);
+                    let mut next = self.history.current.clone();
+                    if layout::split_pane_quad(&mut next, selected, new_ids) {
+                        self.history.replace(next);
                         self.focus = None;
                         self.changed();
-                    } else {
-                        self.history.discard_noop_checkpoint();
                     }
                 }
                 Action::RemovePane => {
@@ -1045,19 +1043,15 @@ impl MultiviewerApp {
                             .color(chrome.text),
                         );
                         if ui
-                            .button(self.text("Split left/right", "左右に分割"))
+                            .button(self.text("Split into 4", "4分割"))
+                            .on_hover_text(self.text(
+                                "Divide this tile into a 2×2 grid of 16:9 tiles.",
+                                "このタイルを 2×2 の 16:9 タイルに分割します。",
+                            ))
                             .clicked()
                         {
                             actions.push(Action::Select(geometry.id));
-                            actions.push(Action::Split(MultiviewerAxis::Columns));
-                            ui.close();
-                        }
-                        if ui
-                            .button(self.text("Split top/bottom", "上下に分割"))
-                            .clicked()
-                        {
-                            actions.push(Action::Select(geometry.id));
-                            actions.push(Action::Split(MultiviewerAxis::Rows));
+                            actions.push(Action::SplitQuad);
                             ui.close();
                         }
                         if ui
@@ -1102,8 +1096,7 @@ impl MultiviewerApp {
                     self.draw_tile_toolbar(ui, geometry, actions);
                 }
 
-                // Show where a dragged source will land: the whole tile to
-                // replace, or the half that will become a new tile.
+                // Highlight the tile that will receive the dragged source.
                 if self.drag_source.is_some()
                     && let Some(pointer) = ctx.input(|input| input.pointer.interact_pos())
                     && let Some(target) = pane_geoms
@@ -1111,61 +1104,22 @@ impl MultiviewerApp {
                         .rev()
                         .find(|pane| pane.rect.contains(pointer))
                 {
-                    let (zone, label) =
-                        if let Some((axis, after)) = layout::edge_drop_axis(target.rect, pointer) {
-                            let half = match axis {
-                                MultiviewerAxis::Columns => {
-                                    let mid = target.rect.center().x;
-                                    if after {
-                                        Rect::from_min_max(
-                                            Pos2::new(mid, target.rect.top()),
-                                            target.rect.max,
-                                        )
-                                    } else {
-                                        Rect::from_min_max(
-                                            target.rect.min,
-                                            Pos2::new(mid, target.rect.bottom()),
-                                        )
-                                    }
-                                }
-                                MultiviewerAxis::Rows => {
-                                    let mid = target.rect.center().y;
-                                    if after {
-                                        Rect::from_min_max(
-                                            Pos2::new(target.rect.left(), mid),
-                                            target.rect.max,
-                                        )
-                                    } else {
-                                        Rect::from_min_max(
-                                            target.rect.min,
-                                            Pos2::new(target.rect.right(), mid),
-                                        )
-                                    }
-                                }
-                            };
-                            (half, self.text("Release to split here", "ここで分割"))
-                        } else {
-                            (
-                                target.rect,
-                                self.text("Release to place source", "ここに配置"),
-                            )
-                        };
                     let accent = chrome.accent;
                     painter.rect_filled(
-                        zone,
+                        target.rect,
                         CornerRadius::ZERO,
                         Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 90),
                     );
                     painter.rect_stroke(
-                        zone,
+                        target.rect,
                         CornerRadius::ZERO,
                         Stroke::new(2.0, accent),
                         StrokeKind::Inside,
                     );
                     painter.text(
-                        zone.center(),
+                        target.rect.center(),
                         Align2::CENTER_CENTER,
-                        label,
+                        self.text("Release to place source", "ここに配置"),
                         FontId::proportional(14.0),
                         Color32::WHITE,
                     );
@@ -1206,8 +1160,8 @@ impl MultiviewerApp {
     ) {
         let chrome = self.chrome;
         let pane = geometry.rect;
-        let wide = pane.width() >= 440.0;
-        let bar_width = if wide { 330.0 } else { 64.0 };
+        let wide = pane.width() >= 300.0;
+        let bar_width = if wide { 210.0 } else { 64.0 };
         if pane.width() < bar_width + 16.0 || pane.height() < 56.0 {
             return;
         }
@@ -1234,18 +1188,15 @@ impl MultiviewerApp {
                             .frame_when_inactive(false)
                     };
                     if ui
-                        .add(style(self.text("Split left/right", "左右に分割")))
+                        .add(style(self.text("Split into 4", "4分割")))
+                        .on_hover_text(self.text(
+                            "Divide this tile into a 2×2 grid of 16:9 tiles.",
+                            "このタイルを 2×2 の 16:9 タイルに分割します。",
+                        ))
                         .clicked()
                     {
                         actions.push(Action::Select(geometry.id));
-                        actions.push(Action::Split(MultiviewerAxis::Columns));
-                    }
-                    if ui
-                        .add(style(self.text("Split top/bottom", "上下に分割")))
-                        .clicked()
-                    {
-                        actions.push(Action::Select(geometry.id));
-                        actions.push(Action::Split(MultiviewerAxis::Rows));
+                        actions.push(Action::SplitQuad);
                     }
                     if ui.add(style(self.text("Remove", "削除"))).clicked() {
                         actions.push(Action::Select(geometry.id));
@@ -1254,19 +1205,15 @@ impl MultiviewerApp {
                 } else {
                     ui.menu_button(self.text("Edit", "編集"), |ui| {
                         if ui
-                            .button(self.text("Split left/right", "左右に分割"))
+                            .button(self.text("Split into 4", "4分割"))
+                            .on_hover_text(self.text(
+                                "Divide this tile into a 2×2 grid of 16:9 tiles.",
+                                "このタイルを 2×2 の 16:9 タイルに分割します。",
+                            ))
                             .clicked()
                         {
                             actions.push(Action::Select(geometry.id));
-                            actions.push(Action::Split(MultiviewerAxis::Columns));
-                            ui.close();
-                        }
-                        if ui
-                            .button(self.text("Split top/bottom", "上下に分割"))
-                            .clicked()
-                        {
-                            actions.push(Action::Select(geometry.id));
-                            actions.push(Action::Split(MultiviewerAxis::Rows));
+                            actions.push(Action::SplitQuad);
                             ui.close();
                         }
                         if ui
@@ -1440,53 +1387,7 @@ impl MultiviewerApp {
             return;
         };
         if let Some(url) = self.drag_source.take() {
-            if let Some((axis, after)) = layout::edge_drop_axis(target.rect, pointer) {
-                if layout::panes(&self.history.current).len() >= 64 {
-                    self.notice = Some(
-                        self.text(
-                            "A layout can contain at most 64 panes.",
-                            "1 つのレイアウトに置けるペインは 64 個までです。",
-                        )
-                        .to_string(),
-                    );
-                    return;
-                }
-                let Some(new_id) = layout::next_pane_id(&self.history.current) else {
-                    self.notice = Some(
-                        self.text(
-                            "No pane ids remain in this layout.",
-                            "このレイアウトに割り当てられるペイン ID が残っていません。",
-                        )
-                        .to_string(),
-                    );
-                    return;
-                };
-                let mut next = self.history.current.clone();
-                if layout::split_pane(&mut next, target.id, axis, new_id) {
-                    // A split always inserts the empty pane as the second child;
-                    // dropping before the target swaps the two contents.
-                    if !after {
-                        layout::swap_panes(&mut next, target.id, new_id);
-                    }
-                    layout::update_pane(&mut next, new_id, |current, label, _| {
-                        *current = Some(url.clone());
-                        if label.is_empty() {
-                            *label = url
-                                .rsplit('/')
-                                .next()
-                                .filter(|part| !part.is_empty())
-                                .unwrap_or("OMT")
-                                .to_string();
-                        }
-                    });
-                    self.history.replace(next);
-                    self.selected = Some(new_id);
-                    self.focus = None;
-                    self.changed();
-                }
-            } else {
-                self.assign_source(target.id, url);
-            }
+            self.assign_source(target.id, url);
         }
         if let Some(dragged) = self.drag_pane.take()
             && dragged != target.id

@@ -2,6 +2,7 @@
 
 #![deny(missing_docs)]
 
+#[cfg(feature = "egui-fonts")]
 mod chrome;
 mod config;
 mod fonts;

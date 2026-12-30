@@ -9,14 +9,8 @@ use suite_core::{MultiviewerAxis, MultiviewerConfig, MultiviewerFit, Multiviewer
 
 #[derive(Debug, Clone)]
 enum Op {
-    SplitNext {
+    SplitQuad {
         target: u16,
-        axis: bool,
-    },
-    SplitExplicit {
-        target: u16,
-        new_id: u16,
-        axis: bool,
     },
     Remove {
         target: u16,
@@ -38,24 +32,9 @@ enum Op {
     Redo,
 }
 
-fn axis(bit: bool) -> MultiviewerAxis {
-    if bit {
-        MultiviewerAxis::Columns
-    } else {
-        MultiviewerAxis::Rows
-    }
-}
-
 fn op_strategy() -> BoxedStrategy<Op> {
     prop_oneof![
-        (1_u16..100, any::<bool>()).prop_map(|(target, axis)| Op::SplitNext { target, axis }),
-        (1_u16..100, 1_u16..100, any::<bool>()).prop_map(|(target, new_id, axis)| {
-            Op::SplitExplicit {
-                target,
-                new_id,
-                axis,
-            }
-        }),
+        (1_u16..100).prop_map(|target| Op::SplitQuad { target }),
         (1_u16..100).prop_map(|target| Op::Remove { target }),
         (1_u16..100, 1_u16..100).prop_map(|(a, b)| Op::Swap { a, b }),
         (1_u16..100, 0_u8..32, any::<u8>(), any::<bool>()).prop_map(
@@ -75,25 +54,12 @@ fn op_strategy() -> BoxedStrategy<Op> {
 
 fn apply(history: &mut LayoutHistory, op: Op) {
     match op {
-        Op::SplitNext { target, axis: bit } => {
-            if layout::panes(&history.current).len() >= 64 {
-                return;
-            }
-            let Some(new_id) = layout::next_pane_id(&history.current) else {
+        Op::SplitQuad { target } => {
+            let mut next = history.current.clone();
+            let Some(new_ids) = layout::next_pane_ids::<3>(&next) else {
                 return;
             };
-            let mut next = history.current.clone();
-            if layout::split_pane(&mut next, u64::from(target), axis(bit), new_id) {
-                history.replace(next);
-            }
-        }
-        Op::SplitExplicit {
-            target,
-            new_id,
-            axis: bit,
-        } => {
-            let mut next = history.current.clone();
-            if layout::split_pane(&mut next, u64::from(target), axis(bit), u64::from(new_id)) {
+            if layout::split_pane_quad(&mut next, u64::from(target), new_ids) {
                 history.replace(next);
             }
         }
@@ -300,24 +266,6 @@ proptest! {
         }
     }
 
-    #[test]
-    fn edge_drop_never_reports_an_outside_point(
-        x in -100.0_f32..1100.0,
-        y in -100.0_f32..1100.0,
-        width in 0.0_f32..1000.0,
-        height in 0.0_f32..1000.0,
-    ) {
-        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
-        let point = Pos2::new(x, y);
-        let result = layout::edge_drop_axis(rect, point);
-        if !rect.contains(point) {
-            prop_assert!(result.is_none());
-        }
-        if let Some((axis, _)) = result {
-            prop_assert!(rect.contains(point));
-            let _ = axis;
-        }
-    }
 }
 
 #[test]
@@ -343,21 +291,13 @@ fn pane_id_allocation_does_not_overflow() {
 }
 
 #[test]
-fn split_rejects_duplicate_and_zero_ids() {
+fn quad_split_rejects_duplicate_zero_and_existing_ids() {
     let mut layout = MultiviewerLayout::default_grid();
     let before = layout.clone();
-    assert!(!layout::split_pane(
-        &mut layout,
-        1,
-        MultiviewerAxis::Rows,
-        1
-    ));
-    assert!(!layout::split_pane(
-        &mut layout,
-        1,
-        MultiviewerAxis::Rows,
-        0
-    ));
+    assert!(!layout::split_pane_quad(&mut layout, 1, [1, 5, 6]));
+    assert!(!layout::split_pane_quad(&mut layout, 1, [0, 5, 6]));
+    assert!(!layout::split_pane_quad(&mut layout, 1, [5, 5, 6]));
+    assert!(!layout::split_pane_quad(&mut layout, 99, [5, 6, 7]));
     assert_eq!(layout, before);
 }
 
