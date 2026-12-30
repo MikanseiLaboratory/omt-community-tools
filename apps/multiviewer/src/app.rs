@@ -140,6 +140,7 @@ pub struct MultiviewerApp {
     wgpu_state: Option<RenderState>,
     sources: BTreeMap<String, SourceEntry>,
     discovered: Vec<DiscoveredSource>,
+    discovery_error: Option<String>,
     discovery_tx: Option<Sender<DiscoveryResult>>,
     discovery_rx: Option<Receiver<DiscoveryResult>>,
     last_discovery: Instant,
@@ -173,7 +174,6 @@ impl MultiviewerApp {
         if let Some(id) = selected {
             selection.insert(id);
         }
-        let (tx, rx) = channel();
         Self {
             language,
             theme,
@@ -192,8 +192,9 @@ impl MultiviewerApp {
             wgpu_state: cc.wgpu_render_state.clone(),
             sources: BTreeMap::new(),
             discovered: Vec::new(),
-            discovery_tx: Some(tx),
-            discovery_rx: Some(rx),
+            discovery_error: None,
+            discovery_tx: None,
+            discovery_rx: None,
             last_discovery: Instant::now() - DISCOVERY_INTERVAL,
             drag_source: None,
             drag_pane: None,
@@ -379,10 +380,23 @@ impl MultiviewerApp {
             match rx.try_recv() {
                 Ok(Ok(sources)) => {
                     self.discovered = sources;
+                    self.discovery_error = None;
                     self.discovery_rx = None;
                     self.discovery_tx = None;
                 }
-                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                Ok(Err(error)) => {
+                    self.discovery_error = Some(error);
+                    self.discovery_rx = None;
+                    self.discovery_tx = None;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.discovery_error = Some(
+                        self.text(
+                            "The discovery worker stopped.",
+                            "ソース検索のワーカーが停止しました。",
+                        )
+                        .to_string(),
+                    );
                     self.discovery_rx = None;
                     self.discovery_tx = None;
                 }
@@ -397,7 +411,7 @@ impl MultiviewerApp {
             thread::spawn(move || {
                 let mut browser = SourceBrowser::new();
                 let result = browser
-                    .refresh(Duration::from_millis(700))
+                    .refresh(Duration::from_secs(1))
                     .map(|sources| sources.to_vec())
                     .map_err(|error| error.to_string());
                 let _ = tx.send(result);
@@ -823,7 +837,22 @@ impl MultiviewerApp {
                 ui.add_space(12.0);
 
                 section_title(ui, chrome, self.text("LAN sources", "LAN のソース"));
-                if self.discovered.is_empty() {
+                if let Some(error) = self.discovery_error.as_ref() {
+                    Frame::new()
+                        .fill(chrome.surface)
+                        .stroke(Stroke::new(1.0, chrome.danger))
+                        .corner_radius(CornerRadius::from(6.0))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(self.text("Discovery failed:", "ソース検索に失敗:"))
+                                    .small()
+                                    .strong()
+                                    .color(chrome.danger),
+                            );
+                            ui.label(RichText::new(error).small().color(chrome.danger));
+                        });
+                } else if self.discovered.is_empty() {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new().size(12.0));
                         ui.label(
@@ -843,19 +872,6 @@ impl MultiviewerApp {
                             for source in &discovered {
                                 ui.horizontal(|ui| {
                                     ui.set_min_width(ui.available_width());
-                                    let response = ui
-                                        .add(
-                                            egui::Label::new(
-                                                RichText::new(&source.name)
-                                                    .color(chrome.text)
-                                                    .strong(),
-                                            )
-                                            .sense(Sense::drag()),
-                                        )
-                                        .on_hover_text(&source.url);
-                                    if response.drag_started() {
-                                        self.drag_source = Some(source.url.clone());
-                                    }
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if ui
                                             .add(
@@ -865,6 +881,20 @@ impl MultiviewerApp {
                                             .clicked()
                                         {
                                             actions.push(Action::AssignAuto(source.url.clone()));
+                                        }
+                                        let response = ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(&source.name)
+                                                        .color(chrome.text)
+                                                        .strong(),
+                                                )
+                                                .sense(Sense::drag())
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(&source.url);
+                                        if response.drag_started() {
+                                            self.drag_source = Some(source.url.clone());
                                         }
                                     });
                                 });

@@ -199,6 +199,12 @@ fn macos_info_plist(tool: ToolId, version: &str) -> String {
     <string>11.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>OMT Tools discovers Open Media Transport video sources on your local network.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_omt._tcp</string>
+    </array>
 </dict>
 </plist>
 "#
@@ -375,6 +381,9 @@ mod tests {
             )
         );
         assert!(plist.contains("<key>CFBundleName</key>\n    <string>Studio Monitor</string>"));
+        assert!(plist.contains("<key>NSLocalNetworkUsageDescription</key>"));
+        assert!(plist.contains("<key>NSBonjourServices</key>"));
+        assert!(plist.contains("<string>_omt._tcp</string>"));
         assert!(!plist.contains("<string>launch</string>"));
     }
 
