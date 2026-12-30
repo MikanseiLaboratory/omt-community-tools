@@ -957,6 +957,38 @@ impl MultiviewerApp {
                             actions.push(Action::Focus(geometry.id));
                         }
                     }
+                    // Right-click a pane for the same split/merge actions as
+                    // the toolbar, without having to move the selection first.
+                    response.context_menu(|ui| {
+                        ui.label(RichText::new(format!("#{}", geometry.id)).strong());
+                        if ui.button(self.text("Split ↔", "左右に分割")).clicked() {
+                            actions.push(Action::Select(geometry.id));
+                            actions.push(Action::Split(MultiviewerAxis::Columns));
+                            ui.close();
+                        }
+                        if ui.button(self.text("Split ↕", "上下に分割")).clicked() {
+                            actions.push(Action::Select(geometry.id));
+                            actions.push(Action::Split(MultiviewerAxis::Rows));
+                            ui.close();
+                        }
+                        if ui
+                            .button(self.text("Remove pane", "ペインを削除"))
+                            .clicked()
+                        {
+                            actions.push(Action::Select(geometry.id));
+                            actions.push(Action::RemovePane);
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui
+                            .button(self.text("Clear source", "ソースを外す"))
+                            .clicked()
+                        {
+                            actions.push(Action::Select(geometry.id));
+                            actions.push(Action::ClearPane);
+                            ui.close();
+                        }
+                    });
                     let header = Rect::from_min_size(
                         geometry.rect.min,
                         Vec2::new(geometry.rect.width(), geometry.rect.height().min(26.0)),
