@@ -61,10 +61,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked --version 0.13.2
+      # rust-toolchain.toml pins the workspace to 1.97, which hides the nightly
+      # installed above. cargo-fuzz needs nightly for -Zsanitizer, so select it
+      # explicitly for the fuzz steps.
       - name: Fuzz config parser
         run: cargo fuzz run config -- -runs=5000 -max_len=8192
+        env:
+          RUSTUP_TOOLCHAIN: nightly
       - name: Fuzz layout operations
         run: cargo fuzz run layout_ops -- -runs=500 -max_len=8192
+        env:
+          RUSTUP_TOOLCHAIN: nightly
 
   build-tools:
     strategy:
