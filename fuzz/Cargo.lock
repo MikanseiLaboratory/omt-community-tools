@@ -169,7 +169,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "multiviewer-core"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "emath",
  "suite-core",
@@ -331,7 +331,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "suite-core"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "directories",
