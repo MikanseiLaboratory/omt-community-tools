@@ -5,6 +5,7 @@
 mod audio_out;
 mod color;
 mod discovery;
+mod gpu_receive;
 mod playout;
 mod receive;
 mod runtime;
@@ -20,6 +21,7 @@ pub use discovery::{
     DiscoveredSource, SourceBrowser, discover_sources, find_local_name_collision,
     local_name_collision, spawn_discover,
 };
+pub use gpu_receive::{GpuReceiveCounters, GpuReceiveOptions, GpuReceiveShared, GpuReceiveWorker};
 pub use playout::{BufferSettings, BufferUnit, DelaySetting, PlayoutMode};
 pub use receive::{
     ConnectOptions, LatestVideo, MetadataLogEntry, ReceiveCounters, ReceiveWorker, VideoDecodePath,

@@ -18,6 +18,7 @@ pub fn parse_tool_id(tool_id: &str) -> Result<ToolId, String> {
         "test-patterns" => Ok(ToolId::TestPatterns),
         "config-manager" => Ok(ToolId::ConfigManager),
         "discovery-server" => Ok(ToolId::DiscoveryServer),
+        "multiviewer" => Ok(ToolId::Multiviewer),
         _ => Err(format!("unknown tool: {tool_id}")),
     }
 }

@@ -8,8 +8,8 @@ use super::{
     LAYOUT_GAP, LOG_MIN_H, MonitorApp, PREVIEW_MIN_W, SIDEBAR_MIN_W, STATS_MIN_W, TOOLBAR_H,
     clamp_log_h, clamp_sidebar_w, clamp_stats_w,
 };
-use crate::chrome::UiChrome;
 use crate::overlay::{self, PREVIEW_VU};
+use suite_core::UiChrome;
 
 /// Fixed row height so the log ScrollArea only shapes on-screen lines.
 const LOG_ROW_H: f32 = 16.0;

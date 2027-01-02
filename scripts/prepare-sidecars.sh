@@ -18,7 +18,7 @@ elif [[ "$TARGET" == "$HOST" && -d "$ROOT/target/release" ]]; then
   PROFILE_DIR="$ROOT/target/release"
 else
   echo "error: $ROOT/target/$TARGET/release not found." >&2
-  echo "Build the tools first: cargo build --release --target $TARGET -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server" >&2
+  echo "Build the tools first: cargo build --release --target $TARGET -p omt-studio-monitor -p omt-test-patterns -p omt-config-manager -p omt-discovery-server -p omt-multiviewer" >&2
   exit 1
 fi
 mkdir -p "$OUT"
@@ -50,3 +50,4 @@ copy_one omt-test-patterns
 copy_one omt-config-manager
 copy_one omt-discovery-server-gui
 copy_one omt-discovery-server
+copy_one omt-multiviewer

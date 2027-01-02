@@ -23,6 +23,7 @@ Windows `.msi` / `-setup.exe` · macOS `.dmg` · Linux `.deb` / `.AppImage`
 | Tool | Description |
 |------|-------------|
 | Studio Monitor | Discover and view OMT sources. Press `F9` to send a clean feed to a second display. |
+| Multiviewer | Arrange multiple OMT sources in an editable mosaic and keep their decoded pictures on the GPU. |
 | Test Patterns | Send SMPTE-style patterns and tone over OMT. |
 | Config Manager | View and edit the global OMT `settings.xml`. |
 | Discovery Server | GUI + CLI TCP discovery server (port 6399). |
@@ -31,8 +32,11 @@ Windows `.msi` / `-setup.exe` · macOS `.dmg` · Linux `.deb` / `.AppImage`
 
 1. Install and open **OMT Tools**.
 2. **Studio Monitor** — pick a source from the list. `F9` opens a clean feed (video only) on another display; configure the display, cursor, and overlays in **Preferences → Clean feed output**.
-3. **Test Patterns** — choose a pattern and press **Start** to publish a test source.
-4. **Config Manager / Discovery Server** — open them from the launcher.
+3. **Multiviewer** — add discovered sources or an `omt://` URL, then drag sources onto tiles or use **Assign**. Every tile is fixed at 16:9 and the mosaic is centered in the canvas. Pick a preset from **Layout**, select a tile and use **Split into 4**. Select four tiles in a 2×2 block (Shift-click or Cmd/Ctrl-click) and use **Merge** to combine them into one; you can also right-click a tile. `F11` toggles fullscreen and `Esc` leaves fullscreen or a focused tile.
+4. **Test Patterns** — choose a pattern and press **Start** to publish a test source.
+5. **Config Manager / Discovery Server** — open them from the launcher.
+
+Multiviewer requests the source's reduced-bandwidth Preview stream by default. Decoded video textures stay on the renderer's wgpu device and are sampled directly by the panes; the CPU is used for layout, labels and audio peak meters, not for copying video pixels. Audio is metered only and is not played.
 
 ## Core technology
 
@@ -41,6 +45,16 @@ Windows `.msi` / `-setup.exe` · macOS `.dmg` · Linux `.deb` / `.AppImage`
 - **Tauri** launcher with Windows / macOS / Linux builds
 
 > **First launch:** macOS/Windows may show a first-launch security prompt; Linux needs Avahi for discovery and a Vulkan driver.
+
+## Testing
+
+Run the workspace tests, including the property-based Multiviewer layout tests, with:
+
+```sh
+cargo test -p multiviewer-core -p omt-multiviewer -p omt-media
+```
+
+The Multiviewer also has `cargo-fuzz` targets for arbitrary configuration bytes and layout operation sequences. See [fuzz/README.md](fuzz/README.md) for commands and corpus handling.
 
 ## License
 

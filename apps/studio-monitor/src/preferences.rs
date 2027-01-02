@@ -4,9 +4,9 @@ use egui::{Color32, Context, RichText, Sense, Ui, Vec2};
 use omt_media::{AudioOutputDevice, BufferSettings, PlayoutMode};
 use suite_core::{Language, OutputDisplayRef, SUITE_VERSION, ThemePreference, t};
 
-use crate::chrome::UiChrome;
 use crate::output::{DisplayInfo, OutputError};
 use crate::settings::{MonitorSettings, VideoQualityPreset};
+use suite_core::UiChrome;
 
 const PANEL_W: f32 = 480.0;
 

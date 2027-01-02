@@ -11,3 +11,4 @@ Required names:
 - `omt-config-manager-<triple>`
 - `omt-discovery-server-gui-<triple>`
 - `omt-discovery-server-<triple>`
+- `omt-multiviewer-<triple>`

@@ -15,6 +15,7 @@ const names = [
   "omt-config-manager",
   "omt-discovery-server-gui",
   "omt-discovery-server",
+  "omt-multiviewer",
 ];
 
 function hostTriple() {
@@ -71,6 +72,8 @@ const cargo = spawnSync(
     "omt-config-manager",
     "-p",
     "omt-discovery-server",
+    "-p",
+    "omt-multiviewer",
   ],
   { cwd: root, stdio: "inherit", shell: windows },
 );

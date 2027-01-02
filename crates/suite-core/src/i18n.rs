@@ -117,6 +117,14 @@ pub fn t(lang: Language, key: &str) -> &'static str {
         (Language::Japanese, "tool.discovery_server.desc") => {
             "マルチキャストが使えないネットワーク向けのOMT Discovery Server"
         }
+        (Language::English, "tool.multiviewer") => "Multiviewer",
+        (Language::Japanese, "tool.multiviewer") => "Multiviewer",
+        (Language::English, "tool.multiviewer.desc") => {
+            "Arrange multiple OMT sources in an editable GPU-resident mosaic"
+        }
+        (Language::Japanese, "tool.multiviewer.desc") => {
+            "複数のOMTソースを編集可能なモザイクでGPUのまま表示"
+        }
         (Language::English, "tool.unavailable") => "Not installed",
         (Language::Japanese, "tool.unavailable") => "未インストール",
 
@@ -661,6 +669,7 @@ mod tests {
             "tool.test_patterns",
             "tool.config_manager",
             "tool.discovery_server",
+            "tool.multiviewer",
             "monitor.stalled",
             "monitor.output",
             "monitor.output_section",

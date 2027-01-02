@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=OMT Multiviewer
+Comment=Arrange multiple OMT sources in an editable GPU-resident mosaic
+Exec=omt-multiviewer
+TryExec=omt-multiviewer
+Icon=OMT Tools
+Terminal=false
+StartupNotify=true
+StartupWMClass=omt-multiviewer
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=OMT;video;multiview;

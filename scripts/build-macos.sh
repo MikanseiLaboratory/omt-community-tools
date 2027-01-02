@@ -38,7 +38,8 @@ cargo build --release --target "$TARGET" \
   -p omt-studio-monitor \
   -p omt-test-patterns \
   -p omt-config-manager \
-  -p omt-discovery-server
+  -p omt-discovery-server \
+  -p omt-multiviewer
 
 bash ./scripts/prepare-sidecars.sh "$TARGET"
 

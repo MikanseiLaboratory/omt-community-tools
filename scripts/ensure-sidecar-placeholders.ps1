@@ -49,3 +49,4 @@ Ensure-One omt-test-patterns
 Ensure-One omt-config-manager
 Ensure-One omt-discovery-server-gui
 Ensure-One omt-discovery-server
+Ensure-One omt-multiviewer

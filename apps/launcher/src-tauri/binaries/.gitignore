@@ -5,6 +5,7 @@
 #   omt-config-manager-<target-triple>[.exe]
 #   omt-discovery-server-gui-<target-triple>[.exe]
 #   omt-discovery-server-<target-triple>[.exe]
+#   omt-multiviewer-<target-triple>[.exe]
 *
 !.gitignore
 !README.md
